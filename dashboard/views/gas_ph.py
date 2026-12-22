@@ -1,4 +1,4 @@
-"""Single-batch sub-tabs: gas-transfer and pH-control panels (pickle-only)."""
+"""Single-batch sub-tabs: oxygen and mixing; CO₂, pH and osmolality (pickle-only)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,11 @@ from sources.base import DashboardModel
 
 
 def render_gas(model: DashboardModel, batch_number: int) -> None:
-    """Gas transfer & hydrodynamics for one batch."""
-    st.subheader("Gas Transfer & Hydrodynamics")
-
+    """Dissolved oxygen, stirring, and gas supply for one batch."""
     if not model.capabilities.has_controller_traces:
         st.info(
-            "Controller traces (N, Fg, kLa, OTR/CTR) are not available. This "
-            "typically means the simulation was run in performance mode, or "
+            "Stirring and gas-supply traces are not available. This "
+            "typically means that detailed traces were not stored, or that "
             "the data source is an Excel export.",
             icon="ℹ️",
         )
@@ -30,14 +28,12 @@ def render_gas(model: DashboardModel, batch_number: int) -> None:
 
 
 def render_ph(model: DashboardModel, batch_number: int) -> None:
-    """pH control panel for one batch."""
-    st.subheader("pH Control")
-
+    """CO₂, pH, osmolality, and base or acid addition for one batch."""
     if not model.capabilities.has_controller_traces:
         st.info(
-            "Controller traces (base addition, C_H, C_Na) are not available. "
-            "This typically means the simulation was run in performance mode, "
-            "or the data source is an Excel export.",
+            "CO₂, osmolality, and base-addition traces are not available. "
+            "This typically means that detailed traces were not stored, "
+            "or that the data source is an Excel export.",
             icon="ℹ️",
         )
         return

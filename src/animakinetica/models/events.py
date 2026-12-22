@@ -378,6 +378,7 @@ class PerfusionHarvestStopEvent:
         # solve_ivp reads these attributes from the callable.
         self.terminal = True
         self.direction = 1
+        self.label = 'perfusion_harvest_stop_event'
 
     def __call__(self, t, y, params: SimulationParameters):
         """Return the phase-local harvest-stop event value.

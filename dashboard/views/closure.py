@@ -34,7 +34,7 @@ def render(model: DashboardModel) -> None:
     if not model.capabilities.has_closure:
         st.info(
             "CHON closure requires the parameter set and detailed kinetic "
-            "trajectories. Re-run the simulation with performance_mode=False "
+            "trajectories. Re-run the simulation with store_batches=True "
             "and export with include_pickle=True.",
             icon="ℹ️",
         )

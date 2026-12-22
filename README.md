@@ -470,6 +470,8 @@ Plot functions return Plotly `Figure` objects. Call `.show()` to display a figur
 
 ```python
 data.plot_biomass_metabolites(batch_number=1).show()
+data.plot_growth(batch_number=1).show()
+data.plot_metabolism(batch_number=1).show()
 data.plot_volume_feed(batch_number=1).show()
 data.plot_gas_transfer(batch_number=1).show()
 data.plot_pH_control(batch_number=1).show()

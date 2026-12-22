@@ -12,12 +12,12 @@ running totals with :func:`numpy.cumsum`. Profile plots show stored ODE states
 and, when detailed logging is available, controller-derived quantities.
 Consequently, profile figures for dissolved CO2 and osmolality are omitted when
 the corresponding detailed trace is unavailable, as can occur when
-``performance_mode=True``.
+``store_batches=False``.
 
 Functions
 ---------
 plot_simulation_cumulative_harvest
-    Plot cumulative wet-cell biomass leaving as harvest and harvest volume.
+    Plot cumulative dry and wet harvested biomass and harvest volume.
 plot_simulation_cumulative_medium_use
     Plot cumulative batch medium, feed medium, base solution, and their sum.
 plot_simulation_cumulative_base_use
@@ -37,10 +37,18 @@ Examples
 # Imports
 import numpy as np
 import plotly.graph_objects as go
-import plotly.express as px
-from plotly.subplots import make_subplots
 from typing import Optional, Dict, Union, List, TYPE_CHECKING
 
+from animakinetica.analysis._plot_style import (
+    BATCH_BOUNDARY_KEY,
+    COLORS,
+    add_batch_boundaries,
+    add_note,
+    add_panel,
+    finish,
+    has_trace,
+    panel_grid,
+)
 from animakinetica.analysis._visualization_utils import get_simulation_data
 
 if TYPE_CHECKING:
@@ -48,7 +56,7 @@ if TYPE_CHECKING:
     from animakinetica.core.simulation_data import SimulationData
 
 # Module metadata
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "plot_simulation_cumulative_harvest",
@@ -58,17 +66,25 @@ __all__ = [
 ]
 
 
+def _finish_campaign(fig, title, sim_data, ends, layout_kwargs) -> go.Figure:
+    add_batch_boundaries(fig, ends)
+    sim_type = getattr(sim_data, 'simulation_type', 'Simulation')
+    return finish(fig, f"{title}: {sim_type}",
+                  BATCH_BOUNDARY_KEY if len(ends) > 1 else "", layout_kwargs)
+
+
 def plot_simulation_cumulative_harvest(
     source: Union['CellCultureSimulation', 'SimulationData'],
     max_batches: Optional[int] = None,
     layout_kwargs: Optional[Dict] = None,
 ) -> go.Figure:
-    """Plot cumulative harvested wet-cell biomass and harvest volume.
+    """Plot cumulative harvested biomass (dry and wet) and harvest volume.
 
-    The biomass trace is calculated from the incremental ``BatchData.cells_out``
+    The biomass traces are calculated from the incremental ``BatchData.cells_out``
     array after subtracting ``BatchData.cells_lost``. It therefore excludes
     non-harvested cell losses, such as a cell-separator leak. Cell counts are
-    converted to kg using ``parameters.cell_properties.wet_cell_mass``.
+    converted to kg with the dry and wet cell mass in
+    ``parameters.cell_properties``.
     
     Parameters
     ----------
@@ -82,8 +98,7 @@ def plot_simulation_cumulative_harvest(
     Returns
     -------
     plotly.graph_objects.Figure
-        Figure with biomass on the primary y-axis and volume on the secondary
-        y-axis.
+        Figure with dry-biomass, wet-biomass (kg), and volume (L) panels.
         
     Examples
     --------
@@ -100,10 +115,12 @@ def plot_simulation_cumulative_harvest(
     if sim_data.parameters is None:
         raise ValueError("Parameters not available in simulation data")
     
+    dry_cell_mass = float(sim_data.parameters.cell_properties.dry_cell_mass)
     wet_cell_mass = float(sim_data.parameters.cell_properties.wet_cell_mass)
     n_batches = len(sim_data.batches) if max_batches is None else min(max_batches, len(sim_data.batches))
     
     # Build continuous time series across all batches
+    batch_ends = []
     all_times = []
     all_biomass = []
     all_volume = []
@@ -125,7 +142,7 @@ def plot_simulation_cumulative_harvest(
         cells_harvested = np.cumsum(np.asarray(batch.cells_out, dtype=float))
         if batch.cells_lost is not None:
             cells_harvested = cells_harvested - np.cumsum(np.asarray(batch.cells_lost, dtype=float))
-        biomass_batch = cells_harvested * wet_cell_mass / 1000  # Convert to kg
+        biomass_batch = cells_harvested * dry_cell_mass / 1000  # Convert to kg
         volume_batch = np.cumsum(np.asarray(batch.harvest_volume, dtype=float))
         
         # Add offset from previous batches
@@ -139,57 +156,18 @@ def plot_simulation_cumulative_harvest(
         
         # Update offsets for next batch (np.sum of incremental = batch total)
         t_offset = t_batch[-1]
+        batch_ends.append(t_offset)
         cumul_biomass_offset = biomass_batch[-1]
         cumul_volume_offset = volume_batch[-1]
     
-    # Create figure with secondary y-axis
-    fig = make_subplots(specs=[[{"secondary_y": True}]])
-    
-    # Cumulative biomass on primary y-axis (left)
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_biomass, mode='lines',
-                  line=dict(color='#d62728', width=2),
-                  name='Cumulative Biomass',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Biomass: %{y:.2f} kg<extra></extra>'),
-        secondary_y=False
-    )
-    
-    # Cumulative volume on secondary y-axis (right)
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_volume, mode='lines',
-                  line=dict(color='#9467bd', width=2),
-                  name='Cumulative Volume',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Volume: %{y:.2f} L<extra></extra>'),
-        secondary_y=True
-    )
-    
-    # Update axes
-    fig.update_xaxes(title_text="Time (h)")
-    fig.update_yaxes(title_text="Biomass (kg)", secondary_y=False)
-    fig.update_yaxes(title_text="Volume (L)", secondary_y=True)
-    
-    # Get simulation type for title
-    sim_type = getattr(sim_data, 'simulation_type', 'Simulation')
-    
-    # Update layout
-    default_layout = dict(
-        title_text=f"Cumulative Harvest - {sim_type}",
-        showlegend=True,
-        legend=dict(x=0.02, y=0.98, bgcolor='rgba(255,255,255,0.8)'),
-        height=400,
-        width=800,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
+    dry_biomass = np.asarray(all_biomass)
+    times, cols = np.asarray(all_times), 3
+    fig = panel_grid(("Dry biomass", "Wet biomass", "Harvest volume"), cols)
+    add_panel(fig, 0, cols, times, [("Dry biomass", dry_biomass, COLORS["cells"])], "kg")
+    add_panel(fig, 1, cols, times,
+              [("Wet biomass", dry_biomass * wet_cell_mass / dry_cell_mass, COLORS["cells"])], "kg")
+    add_panel(fig, 2, cols, times, [("Harvest volume", all_volume, COLORS["harvest"])], "L")
+    return _finish_campaign(fig, "Cumulative harvest", sim_data, batch_ends, layout_kwargs)
 
 
 def plot_simulation_cumulative_medium_use(
@@ -199,9 +177,9 @@ def plot_simulation_cumulative_medium_use(
 ) -> go.Figure:
     """Plot cumulative external batch medium, feed medium, and base solution.
 
-    The total trace is the sum of the three stored incremental inputs:
-    ``BatchData.batch_medium_in``, ``BatchData.feed_medium_in``, and
-    ``BatchData.base_in``. Base solution is shown separately because it is
+    The areas are stacked, so the top edge is the total inlet volume: the sum of
+    the stored increments ``BatchData.batch_medium_in``,
+    ``BatchData.feed_medium_in``, and ``BatchData.base_in``. Base solution is shown separately because it is
     added by pH control rather than as culture medium.
     
     Parameters
@@ -216,7 +194,7 @@ def plot_simulation_cumulative_medium_use(
     Returns
     -------
     plotly.graph_objects.Figure
-        Figure containing cumulative input-volume profiles in L.
+        Stacked-area figure of cumulative inlet volumes in L.
         
     Examples
     --------
@@ -230,6 +208,7 @@ def plot_simulation_cumulative_medium_use(
     n_batches = len(sim_data.batches) if max_batches is None else min(max_batches, len(sim_data.batches))
     
     # Build continuous time series across all batches
+    batch_ends = []
     all_times = []
     all_batch_medium = []
     all_feed_medium = []
@@ -263,72 +242,34 @@ def plot_simulation_cumulative_medium_use(
         
         # Update offsets for next batch (sum of incremental = batch total)
         t_offset = t_batch[-1]
+        batch_ends.append(t_offset)
         cumul_batch_offset = batch_medium[-1]
         cumul_feed_offset = feed_medium[-1]
         cumul_base_offset = base_medium[-1]
     
-    # Create figure
-    fig = go.Figure()
-    
-    # Total medium
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_total_medium, mode='lines',
-                  line=dict(color='#2ca02c', width=2),
-                  name='Total Medium',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Total Medium: %{y:.2f} L<extra></extra>')
-    )
-    
-    # Feed medium
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_feed_medium, mode='lines',
-                  line=dict(color='#ff7f0e', width=2),
-                  name='Feed Medium',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Feed Medium: %{y:.2f} L<extra></extra>')
-    )
-
-    # Base medium
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_base_medium, mode='lines',
-                  line=dict(color='#d62728', width=2),
-                  name='Base Medium',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Base Medium: %{y:.2f} L<extra></extra>')
-    )
-    
-    # Batch medium
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_batch_medium, mode='lines',
-                  line=dict(color='#1f77b4', width=2),
-                  name='Batch Medium',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Batch Medium: %{y:.2f} L<extra></extra>')
-    )
-    
-    # Get simulation type for title
-    sim_type = getattr(sim_data, 'simulation_type', 'Simulation')
-    
-    # Update layout
-    default_layout = dict(
-        title_text=f"Cumulative Medium Use - {sim_type}",
-        xaxis_title="Time (h)",
-        yaxis_title="Medium Use (L)",
-        showlegend=True,
-        legend=dict(x=0.02, y=0.98, bgcolor='rgba(255,255,255,0.8)'),
-        height=400,
-        width=1000,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
-
+    fig = panel_grid(("Inlet volume",), 1)
+    fig.update_layout(width=1000)
+    streams = [
+        ("Batch medium", all_batch_medium, COLORS["batch_medium"]),
+        ("Feed medium", all_feed_medium, COLORS["feed"]),
+        ("Base solution", all_base_medium, COLORS["base"]),
+    ]
+    for name, values, color in streams:
+        if np.any(values):
+            fig.add_trace(go.Scatter(
+                x=all_times, y=values, mode='lines', name=name, stackgroup='inlet',
+                line=dict(width=0), fillcolor=color,
+                hovertemplate=f"{name}: %{{y:.4g}} L<extra></extra>",
+            ))
+    fig.add_trace(go.Scatter(
+        x=all_times, y=all_total_medium, mode='lines', name='Total',
+        line=dict(color=COLORS["volume"], width=2),
+        hovertemplate="Total: %{y:.4g} L<extra></extra>",
+    ))
+    fig.update_yaxes(title_text="L", rangemode="tozero")
+    fig.update_layout(legend=dict(orientation="h", x=0, y=1, xanchor="left",
+                                  yanchor="bottom", font=dict(size=11)))
+    return _finish_campaign(fig, "Cumulative medium use", sim_data, batch_ends, layout_kwargs)
 
 
 def plot_simulation_cumulative_base_use(
@@ -336,7 +277,7 @@ def plot_simulation_cumulative_base_use(
     max_batches: Optional[int] = None,
     layout_kwargs: Optional[Dict] = None,
 ) -> go.Figure:
-    """Plot cumulative base-solution addition for pH control.
+    r"""Plot cumulative base-solution addition for pH control.
 
     The plot uses incremental ``BatchData.base_in`` values when present. For
     legacy results without that array, it estimates volume increments from the
@@ -372,6 +313,7 @@ def plot_simulation_cumulative_base_use(
     n_batches = len(sim_data.batches) if max_batches is None else min(max_batches, len(sim_data.batches))
     
     # Build continuous time series across all batches
+    batch_ends = []
     all_times = []
     all_base_use = []
     
@@ -406,40 +348,16 @@ def plot_simulation_cumulative_base_use(
         
         # Update offsets for next batch
         t_offset = t_batch[-1]
+        batch_ends.append(t_offset)
         cumul_base_offset = base_cumul_batch[-1]
     
-    # Create figure
-    fig = go.Figure()
-    
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_base_use, mode='lines',
-                  line=dict(color='#d62728', width=2),
-                  name='Cumulative Base Use',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Base Use: %{y:.2f} L<extra></extra>')
-    )
-    
-    # Get simulation type for title
-    sim_type = getattr(sim_data, 'simulation_type', 'Simulation')
-    
-    # Update layout
-    default_layout = dict(
-        title_text=f"Cumulative Base Use - {sim_type}",
-        xaxis_title="Time (h)",
-        yaxis_title="Base Volume (L)",
-        showlegend=False,
-        height=400,
-        width=800,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
+    fig = panel_grid(("Base solution",), 1)
+    fig.update_layout(width=1000)
+    add_panel(fig, 0, 1, np.asarray(all_times),
+              [("Base solution", all_base_use, COLORS["base"])], "L")
+    if not np.any(all_base_use):
+        add_note(fig, "No base was added.")
+    return _finish_campaign(fig, "Cumulative base use", sim_data, batch_ends, layout_kwargs)
 
 
 def plot_simulation_profiles(
@@ -454,11 +372,15 @@ def plot_simulation_profiles(
     dissolved oxygen, total dissolved carbon, pH, dissolved CO2, osmolality,
     and sodium concentration. pH is calculated from the hydrogen-ion state as
     ``-log10(C_H)``. Dissolved CO2 and osmolality require ``BatchData`` trace
-    arrays and are omitted if no selected batch contains the required data.
+    arrays and are omitted if no selected batch contains the required data. The
+    variable name is stored in ``figure.layout.meta``, so callers can select a
+    profile by name.
 
-    Each trace represents one logical batch, shifted onto a common elapsed
-    campaign-time axis. This preserves discontinuities between batches rather
+    Logical batches are shifted onto a common elapsed campaign-time axis, with a
+    break in the line and a dotted marker at each batch end. This preserves discontinuities between batches rather
     than implying that process states are continuous across reinoculation.
+    Dotted lines mark the batch ends. The variable name is stored in
+    ``figure.layout.meta`` so that callers can select a profile by name.
     
     Parameters
     ----------
@@ -491,99 +413,60 @@ def plot_simulation_profiles(
     # Get simulation data
     sim_data = get_simulation_data(source)
     
-    if sim_data.parameters is None:
-        raise ValueError("Parameters not available in simulation data")
-    
-    dry_cell_mass = float(sim_data.parameters.cell_properties.dry_cell_mass)
-    n_batches = max_batches if max_batches is not None else len(sim_data.batches)
-    
-    # Generate colors for batches
-    colors = px.colors.qualitative.Set1 if n_batches <= 9 else px.colors.qualitative.Light24
-    
-    figures = []
-    
-    # Define plot configurations: (title, y_label, data_source, index/conversion)
-    # data_source: 'y' for y_points array, 'list' for batch attribute list, 'pH' for pH conversion
-    plot_configs = [
-        ("Cell Density Profile", "Cell Density (10⁶ cells/mL)", "y", 0, lambda y: y / 1e9),
-        ("Glucose Profile", "Glucose (mmol/L)", "y", 1, lambda y: y),
-        ("Glutamine Profile", "Glutamine (mmol/L)", "y", 2, lambda y: y),
-        ("Lactate Profile", "Lactate (mmol/L)", "y", 3, lambda y: y),
-        ("Ammonia Profile", "Ammonia (mmol/L)", "y", 4, lambda y: y),
-        ("Amino Acids Profile", "Amino Acids (mmol/L)", "y", 10, lambda y: y),
-        ("Dissolved Oxygen Profile", "Dissolved O₂ (mmol/L)", "y", 6, lambda y: y),
-        ("Total Dissolved Carbon Profile", "Total Dissolved Carbon (mmol/L)", "y", 7, lambda y: y),
-        ("pH Profile", "pH", "pH", 8, lambda C_H: -np.log10(C_H + 1e-14)),  # Add small value to avoid log(0)
-        ("Dissolved CO₂ Profile", "Dissolved CO₂ (mmol/L)", "list", "C_CO2_list", lambda y: y),
-        ("Osmolality Profile", "Osmolality (mOsm/kg)", "list", "osm_list", lambda y: y),
-        ("Added Sodium Profile", "Added Na⁺ from Base (mmol/L)", "y", 9, lambda y: y),
+    n_batches = len(sim_data.batches) if max_batches is None else min(max_batches, len(sim_data.batches))
+    batches = sim_data.batches[:n_batches]
+
+    def state(index):
+        return lambda batch: np.asarray(batch.y_points[index], dtype=float)
+
+    def trace(name):
+        def values(batch):
+            data = getattr(batch, name, None)
+            return np.asarray(data, dtype=float) if has_trace(data) else None
+        return values
+
+    def ph(batch):
+        return -np.log10(np.maximum(np.asarray(batch.y_points[8], dtype=float), 1e-14))
+
+    # (name, unit, values per batch, color, smallest axis span, start at zero)
+    configs = [
+        ("Cell density", "10⁶ cells/mL", lambda b: state(0)(b) / 1e9, "cells", 0, True),
+        ("Glucose", "mmol/L", state(1), "glucose", 0, True),
+        ("Glutamine", "mmol/L", state(2), "glutamine", 0, True),
+        ("Lactate", "mmol/L", state(3), "lactate", 0, True),
+        ("Ammonia", "mmol/L", state(4), "ammonia", 0, True),
+        ("Amino acids", "mmol/L", state(10), "amino_acids", 0, True),
+        ("Dissolved O₂", "mmol/L", state(6), "oxygen", 0.02, True),
+        ("Total dissolved carbon", "mmol/L", state(7), "co2", 0, True),
+        ("pH", "pH", ph, "control", 0.4, False),
+        ("Dissolved CO₂", "mmol/L", trace("C_CO2_list"), "co2", 0, True),
+        ("Osmolality", "mOsm/kg", trace("osm_list"), "osmolality", 40, False),
+        ("Added Na⁺ from base", "mmol/L", state(9), "base", 1.0, True),
     ]
-    
-    # Get simulation type for titles
-    sim_type = getattr(sim_data, 'simulation_type', 'Simulation')
-    
-    # Create a figure for each variable
-    for title, y_label, data_source, index_or_attr, conversion_func in plot_configs:
-        fig = go.Figure()
-        
-        t_offset = 0
-        for batch_idx in range(n_batches):
-            batch = sim_data.batches[batch_idx]
-            t = np.asarray(batch.t_points, dtype=float)
-            t_shifted = t + t_offset
-            
-            # Extract data based on source type
-            if data_source == "y" or data_source == "pH":
-                y = np.asarray(batch.y_points, dtype=float)
-                y_data = conversion_func(y[index_or_attr])
-            elif data_source == "list":
-                # Get data from batch attribute list
-                list_data = getattr(batch, index_or_attr, None)
-                if list_data is None:
-                    # Skip this plot if data not available
-                    continue
-                y_data = conversion_func(np.asarray(list_data, dtype=float))
-            
-            # Determine hover format based on variable
-            if "pH" in title:
-                hover_format = f'Time: %{{x:.1f}} h<br>{y_label}: %{{y:.2f}}<extra></extra>'
-            else:
-                hover_format = f'Time: %{{x:.1f}} h<br>{y_label}: %{{y:.2f}}<extra></extra>'
-            
-            fig.add_trace(
-                go.Scatter(
-                    x=t_shifted,
-                    y=y_data,
-                    mode='lines',
-                    name=f'Batch {batch.batch_number}',
-                    line=dict(width=2, color=colors[batch_idx % len(colors)]),
-                    hovertemplate=hover_format
-                )
-            )
-            
-            t_offset = t_shifted[-1]
-        
-        # Skip empty figures (when data not available for any batch)
-        if len(fig.data) == 0:
+
+    figures = []
+    for name, unit, values_of, color, min_span, zero_floor in configs:
+        # A NaN between batches breaks the line at reinoculation.
+        times, values, ends, offset = [], [], [], 0.0
+        available = False
+        for batch in batches:
+            t = np.asarray(batch.t_points, dtype=float) + offset
+            data = values_of(batch)
+            offset = float(t[-1])
+            ends.append(offset)
+            if data is None:
+                continue
+            available = True
+            times.extend([*t, offset])
+            values.extend([*data, np.nan])
+        if not available:
             continue
-        
-        # Update layout
-        default_layout = dict(
-            title_text=f"{title} - {sim_type}",
-            xaxis_title="Time (h)",
-            yaxis_title=y_label,
-            height=500,
-            width=1000,
-            font=dict(size=12),
-            hovermode='x unified',
-            template='plotly_white'
-        )
-        
-        if layout_kwargs:
-            default_layout.update(layout_kwargs)
-        
-        fig.update_layout(**default_layout)
-        
-        figures.append(fig)
-    
+
+        fig = panel_grid((name,), 1)
+        fig.update_layout(width=1000, meta=name)
+        add_panel(fig, 0, 1, np.asarray(times), [(name, values, COLORS[color])], unit,
+                  min_span=min_span, zero_floor=zero_floor,
+                  fmt=".2f" if name == "pH" else ".4g")
+        figures.append(_finish_campaign(fig, name, sim_data, ends, layout_kwargs))
+
     return figures

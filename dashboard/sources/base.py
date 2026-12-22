@@ -61,9 +61,10 @@ class BatchView:
 
     batch_number: int
     t_end: float
-    Xv_final: float
-    V_final: float
+    Xv_final: float  # 10^6 cells/mL
+    V_final: float   # L
     termination_reason: str = "Unknown"
+    phases: str = ""                    # e.g. "Batch 0–97 h, Fed-batch 97–144 h"
     t_points: Optional[Any] = None      # numpy array (h)
     y_points: Optional[Any] = None      # numpy array (n_states, n_points)
     has_controller_traces: bool = False

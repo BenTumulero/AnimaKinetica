@@ -7,35 +7,87 @@ The plotting functions accept a
 one-based when a simulation or aggregate data object is supplied. For a
 ``BatchData`` source, ``batch_number`` is ignored.
 
-Use :func:`plot_batch_biomass_metabolites` for viable-cell and metabolite
-profiles, :func:`plot_batch_volume_feed` for culture volume and calculated
-inlet rates, and :func:`plot_batch_pH_control` for pH-control and gas-phase
-carbon-dioxide traces. The pH-control figure requires detailed auxiliary
-traces retained by a simulation run with ``performance_mode=False``.
+Each function answers one process question: :func:`plot_batch_growth` (what
+limits growth), :func:`plot_batch_metabolism` (concentrations with their
+specific rates), :func:`plot_batch_volume_feed` (volume and liquid flows), and
+:func:`plot_batch_pH_control` (CO2, pH, and osmolality).
+:func:`plot_batch_biomass_metabolites` is a compact overview.
+
+Kinetic and controller panels require detailed traces retained by a simulation
+run with ``store_batches=True`` (the default).
 """
 
 # Imports
 import numpy as np
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 from typing import Optional, Dict, Union, TYPE_CHECKING
 
+from animakinetica.analysis._plot_style import (
+    COLORS,
+    add_note,
+    add_panel,
+    add_phases,
+    finish,
+    get_parameter_float,
+    get_phases,
+    has_trace,
+    panel_grid,
+)
 from animakinetica.analysis._visualization_utils import get_batch_data
 
 if TYPE_CHECKING:
     from animakinetica.core.simulation import CellCultureSimulation
     from animakinetica.core.simulation_data import SimulationData, BatchData
-else:
-    from animakinetica.core.simulation_data import BatchData
 
 # Module metadata
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "plot_batch_biomass_metabolites",
+    "plot_batch_growth",
+    "plot_batch_metabolism",
     "plot_batch_volume_feed",
     "plot_batch_pH_control",
 ]
+
+
+def _require_batch(source, batch_number: int) -> 'BatchData':
+    batch = get_batch_data(source, batch_number)
+    if batch is None:
+        raise ValueError(f"Batch {batch_number} not found")
+    return batch
+
+
+def _limit_if_near(value: Optional[float], data: np.ndarray, factor: float = 1.5) -> Optional[float]:
+    """Return a limit only when drawing it would not flatten the data."""
+    if value is None or value > factor * float(np.nanmax(data)):
+        return None
+    return value
+
+
+def _add_cell_density(fig: go.Figure, index: int, cols: int, source, batch) -> None:
+    density = np.asarray(batch.y_points[0], dtype=float) / 1e9
+    limit = get_parameter_float(source, "cell_properties.X_viscosity_limit")
+    limit = _limit_if_near(None if limit is None else limit / 1e9, density)
+    add_panel(fig, index, cols, batch.t_points,
+              [("Viable cells", density, COLORS["cells"])],
+              "10⁶ cells/mL", reference=("Viscosity limit", limit))
+
+
+def _add_concentrations(fig: go.Figure, first: int, cols: int, batch) -> None:
+    """Add nutrient, lactate, and ammonia panels from the ODE states."""
+    y = np.asarray(batch.y_points, dtype=float)
+    nutrients = [
+        ("Glucose", y[1], COLORS["glucose"]),
+        ("Glutamine", y[2], COLORS["glutamine"]),
+    ]
+    if y.shape[0] > 10:
+        nutrients.append(("Amino acids", y[10], COLORS["amino_acids"]))
+    add_panel(fig, first, cols, batch.t_points, nutrients, "mmol/L")
+    add_panel(fig, first + 1, cols, batch.t_points,
+              [("Lactate", y[3], COLORS["lactate"])], "mmol/L")
+    add_panel(fig, first + 2, cols, batch.t_points,
+              [("Ammonia", y[4], COLORS["ammonia"])], "mmol/L")
 
 
 def plot_batch_biomass_metabolites(
@@ -45,27 +97,24 @@ def plot_batch_biomass_metabolites(
 ) -> go.Figure:
     """Plot viable-cell density and metabolite concentrations for one batch.
 
-    The figure contains a viable-cell-density panel and a metabolite panel.
-    Glucose, glutamine, lactate, and, when present, total amino acids use the
-    primary metabolite axis. Ammonia uses a secondary axis because its scale
-    can differ substantially. Cell density is converted from cells/L to
-    $10^6$ cells/mL.
+    Glucose, glutamine, and total amino acids share a panel. Lactate and
+    ammonia have their own panels because their scales differ.
 
     Parameters
     ----------
     source : CellCultureSimulation, SimulationData, or BatchData
-        Result source resolved by
-        :func:`~animakinetica.analysis._visualization_utils.get_batch_data`.
+        Result source. Setpoint and limit lines need the parameters carried by
+        the first two forms and are omitted for a ``BatchData`` source.
     batch_number : int, default=1
         One-based logical-batch identifier. Ignored when ``source`` is a
         ``BatchData`` instance.
     layout_kwargs : dict, optional
-        Keyword arguments passed to :meth:`plotly.graph_objects.Figure.update_layout`.
+        Keyword arguments that override the default Plotly layout.
 
     Returns
     -------
     plotly.graph_objects.Figure
-        Figure with viable-cell-density and metabolite trajectories.
+        Four-panel overview figure.
 
     Raises
     ------
@@ -77,113 +126,174 @@ def plot_batch_biomass_metabolites(
     >>> fig = plot_batch_biomass_metabolites(simulation, batch_number=1)
     >>> fig.show()
     """
-    # Get batch data
-    batch_data = get_batch_data(source, batch_number)
-    if batch_data is None:
-        raise ValueError(f"Batch {batch_number} not found")
-    
-    # Ensure data is in basic numpy/python types (not Parameter objects)
-    t = np.asarray(batch_data.t_points, dtype=float)
-    y = np.asarray(batch_data.y_points, dtype=float)
-    
-    # Define colors
-    colors = {
-        'cell_density': '#1f77b4',
-        'glucose': '#2ca02c',
-        'glutamine': '#9467bd',
-        'lactate': '#ff7f0e',
-        'ammonia': '#d62728',
-        'amino_acids': '#8c564b'
-    }
+    batch = _require_batch(source, batch_number)
+    cols = 2
+    fig = panel_grid(("Cell density", "Nutrients", "Lactate", "Ammonia"), cols)
+    _add_cell_density(fig, 0, cols, source, batch)
+    _add_concentrations(fig, 1, cols, batch)
+    key = add_phases(fig, get_phases(source, batch))
+    return finish(fig, f"Batch {batch.batch_number}: biomass and metabolites", key, layout_kwargs)
 
-    # Create subplots: 1 row, 2 columns with secondary y-axis on column 2
-    fig = make_subplots(
-        rows=1, cols=2,
-        subplot_titles=("Cell Density", "Metabolites"),
-        specs=[[{"secondary_y": False}, {"secondary_y": True}]],
-        horizontal_spacing=0.12
-    )
-    
-    # Cell density in subplot 1 (no legend)
-    fig.add_trace(
-        go.Scatter(x=t, y=y[0] / 1e9, mode='lines', 
-                  line=dict(color=colors['cell_density'], width=2),
-                  name='Cell Density',
-                  showlegend=False,
-                  hovertemplate='Time: %{x:.1f} h<br>Cell Density: %{y:.2f} 10⁶ cells/mL<extra></extra>'),
-        row=1, col=1
-    )
-    
-    # Glucose (primary y-axis - left in subplot 2)
-    fig.add_trace(
-        go.Scatter(x=t, y=y[1], mode='lines',
-                  line=dict(color=colors['glucose'], width=2),
-                  name='Glucose',
-                  hovertemplate='Time: %{x:.1f} h<br>Glucose: %{y:.2f} mmol/L<extra></extra>'),
-        row=1, col=2, secondary_y=False
-    )
-    
-    # Glutamine (primary y-axis - left in subplot 2)
-    fig.add_trace(
-        go.Scatter(x=t, y=y[2], mode='lines',
-                  line=dict(color=colors['glutamine'], width=2),
-                  name='Glutamine',
-                  hovertemplate='Time: %{x:.1f} h<br>Glutamine: %{y:.2f} mmol/L<extra></extra>'),
-        row=1, col=2, secondary_y=False
-    )
-    
-    # Lactate (primary y-axis - left in subplot 2)
-    fig.add_trace(
-        go.Scatter(x=t, y=y[3], mode='lines',
-                  line=dict(color=colors['lactate'], width=2),
-                  name='Lactate',
-                  hovertemplate='Time: %{x:.1f} h<br>Lactate: %{y:.2f} mmol/L<extra></extra>'),
-        row=1, col=2, secondary_y=False
-    )
-    
-    # Ammonia (secondary y-axis - right in subplot 2)
-    fig.add_trace(
-        go.Scatter(x=t, y=y[4], mode='lines',
-                  line=dict(color=colors['ammonia'], width=2),
-                  name='Ammonia',
-                  hovertemplate='Time: %{x:.1f} h<br>Ammonia: %{y:.2f} mmol/L<extra></extra>'),
-        row=1, col=2, secondary_y=True
-    )
 
-    # Amino acids (primary y-axis - left in subplot 2, alongside other metabolites)
-    if y.shape[0] > 10:
-        fig.add_trace(
-            go.Scatter(x=t, y=y[10], mode='lines',
-                      line=dict(color=colors['amino_acids'], width=2),
-                      name='Amino Acids',
-                      hovertemplate='Time: %{x:.1f} h<br>Amino Acids: %{y:.2f} mmol/L<extra></extra>'),
-            row=1, col=2, secondary_y=False
-        )
-    
-    # Update axes
-    fig.update_xaxes(title_text="Time (h)", row=1, col=1)
-    fig.update_xaxes(title_text="Time (h)", row=1, col=2)
-    fig.update_yaxes(title_text="10⁶ cells/mL", row=1, col=1)
-    fig.update_yaxes(title_text="Glc, Gln, Lac, AA (mmol/L)", row=1, col=2, secondary_y=False)
-    fig.update_yaxes(title_text="Ammonia (mmol/L)", row=1, col=2, secondary_y=True)
-    
-    # Update layout
-    default_layout = dict(
-        title_text=f"Batch {batch_number}: Biomass and Metabolite Progression",
-        showlegend=True,
-        legend=dict(x=0.4, y=0.98, bgcolor='rgba(255,255,255,0.8)'),
-        height=600,
-        width=1400,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
+def plot_batch_growth(
+    source: Union['CellCultureSimulation', 'SimulationData', 'BatchData'],
+    batch_number: int = 1,
+    layout_kwargs: Optional[Dict] = None
+) -> go.Figure:
+    """Plot cell density, growth rate, and the factors that limit growth.
+
+    Factors run from 1 (no effect) to 0 (growth stops). The combined nutrient
+    and inhibition factors multiply to the fraction of the maximum growth rate
+    that remains. The lag deduction is added to the growth-rate panel only when
+    a lag phase is configured. The amino-acid factor is not recorded. Only cell
+    density is drawn when kinetic traces were not stored.
+
+    Parameters
+    ----------
+    source : CellCultureSimulation, SimulationData, or BatchData
+        Result source. Setpoint and limit lines need the parameters carried by
+        the first two forms and are omitted for a ``BatchData`` source.
+    batch_number : int, default=1
+        One-based logical-batch identifier. Ignored when ``source`` is a
+        ``BatchData`` instance.
+    layout_kwargs : dict, optional
+        Keyword arguments that override the default Plotly layout.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Growth figure with one or four panels.
+
+    Raises
+    ------
+    ValueError
+        If the selected batch is not available in ``source``.
+    """
+    batch = _require_batch(source, batch_number)
+    t, cols = batch.t_points, 2
+    has_kinetics = has_trace(batch.mu_list)
+    titles = ["Cell density"]
+    if has_kinetics:
+        titles += ["Growth rate", "Nutrient factors", "Inhibition factors"]
+    fig = panel_grid(titles, cols)
+    _add_cell_density(fig, 0, cols, source, batch)
+
+    if has_kinetics:
+        growth = [("Growth rate μ", batch.mu_list, COLORS["cells"])]
+        if has_trace(batch.lag_term_list):
+            growth.append(("Lag deduction", batch.lag_term_list, COLORS["osmolality"], {"dash": "dot"}))
+        add_panel(fig, 1, cols, t, growth, "1/h",
+                  reference=("μ max", get_parameter_float(source, "cell_properties.mu_max")))
+        add_nutrient_factors(fig, 2, cols, batch)
+        add_inhibition_factors(fig, 3, cols, batch)
+    key = add_phases(fig, get_phases(source, batch))
+    return finish(fig, f"Batch {batch.batch_number}: cells and growth", key, layout_kwargs)
+
+
+_COMBINED_LINE = {"dash": "dash", "width": 2.5}
+
+
+def add_nutrient_factors(fig: go.Figure, index: int, cols: int, batch) -> None:
+    """Add the nutrient-factor panel to a panel grid."""
+    add_panel(fig, index, cols, batch.t_points, [
+        ("Glucose", batch.NF_glucose_list, COLORS["glucose"]),
+        ("Glutamine", batch.NF_glutamine_list, COLORS["glutamine"]),
+        ("O₂", batch.NF_O2_list, COLORS["oxygen"]),
+        ("Combined", batch.NF_list, COLORS["combined"], _COMBINED_LINE),
+    ], "Factor (1 = no limitation)", y_range=[0, 1.05])
+
+
+def add_inhibition_factors(fig: go.Figure, index: int, cols: int, batch) -> None:
+    """Add the inhibition-factor panel to a panel grid."""
+    add_panel(fig, index, cols, batch.t_points, [
+        ("Lactate", batch.IF_lactate_list, COLORS["lactate"]),
+        ("Ammonia", batch.IF_ammonia_list, COLORS["ammonia"]),
+        ("O₂", batch.IF_O2_list, COLORS["oxygen"]),
+        ("CO₂", batch.IF_CO2_list, COLORS["co2"]),
+        ("Osmolality", batch.IF_osmolality_list, COLORS["osmolality"]),
+        ("Combined", batch.IF_list, COLORS["combined"], _COMBINED_LINE),
+    ], "Factor (1 = no inhibition)", y_range=[0, 1.05])
+
+
+def add_specific_rates(fig: go.Figure, first: int, cols: int, batch) -> None:
+    """Add uptake, production, and gas-exchange panels to a panel grid.
+
+    Recorded rates are positive for uptake as well as production.
+    """
+    def scaled(values):
+        return None if values is None else np.asarray(values, dtype=float) * 1e9
+
+    unit = "mmol/10⁹ cells/h"
+    add_panel(fig, first, cols, batch.t_points, [
+        ("Glucose", scaled(batch.q_Glc_list), COLORS["glucose"]),
+        ("Glutamine", scaled(batch.q_Gln_list), COLORS["glutamine"]),
+    ], unit)
+    add_panel(fig, first + 1, cols, batch.t_points, [
+        ("Lactate", scaled(batch.q_Lac_list), COLORS["lactate"]),
+        ("Ammonia", scaled(batch.q_Amm_list), COLORS["ammonia"]),
+    ], unit)
+    add_panel(fig, first + 2, cols, batch.t_points, [
+        ("O₂ uptake", scaled(batch.q_O2_list), COLORS["oxygen"]),
+        ("CO₂ production", scaled(batch.q_CO2_list), COLORS["co2"]),
+    ], unit)
+
+
+def plot_batch_metabolism(
+    source: Union['CellCultureSimulation', 'SimulationData', 'BatchData'],
+    batch_number: int = 1,
+    layout_kwargs: Optional[Dict] = None
+) -> go.Figure:
+    """Plot nutrient and metabolite concentrations with their specific rates.
+
+    The rate panels are omitted when kinetic traces were not stored.
+
+    Parameters
+    ----------
+    source : CellCultureSimulation, SimulationData, or BatchData
+        Result source. Setpoint and limit lines need the parameters carried by
+        the first two forms and are omitted for a ``BatchData`` source.
+    batch_number : int, default=1
+        One-based logical-batch identifier. Ignored when ``source`` is a
+        ``BatchData`` instance.
+    layout_kwargs : dict, optional
+        Keyword arguments that override the default Plotly layout.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Three concentration panels above three specific-rate panels.
+
+    Raises
+    ------
+    ValueError
+        If the selected batch is not available in ``source``.
+    """
+    batch = _require_batch(source, batch_number)
+    has_rates = has_trace(batch.q_Glc_list)
+    titles = ["Nutrients", "Lactate", "Ammonia"]
+    if has_rates:
+        titles += ["Specific uptake", "Specific production", "Specific gas exchange"]
+    cols = 3
+    fig = panel_grid(titles, cols)
+    _add_concentrations(fig, 0, cols, batch)
+    if has_rates:
+        add_specific_rates(fig, 3, cols, batch)
+    key = add_phases(fig, get_phases(source, batch))
+    return finish(fig, f"Batch {batch.batch_number}: nutrients and metabolites", key, layout_kwargs)
+
+
+def _outflow_rate(increments: Optional[np.ndarray], t: np.ndarray) -> Optional[np.ndarray]:
+    """Convert stored volume increments to a flow rate [L/h].
+
+    The last increment includes emptying the reactor at the end of the batch,
+    so the preceding rate is repeated there.
+    """
+    if increments is None or len(t) < 3:
+        return None
+    rate = np.zeros(len(t))
+    rate[1:] = np.asarray(increments, dtype=float)[1:] / np.maximum(np.diff(t), 1e-12)
+    rate[-1] = rate[-2]
+    return rate
 
 
 def plot_batch_volume_feed(
@@ -191,28 +301,29 @@ def plot_batch_volume_feed(
     batch_number: int = 1,
     layout_kwargs: Optional[Dict] = None
 ) -> go.Figure:
-    """Plot culture volume, dilution rates, and calculated inlet rates.
+    """Plot culture volume and the liquid flows entering and leaving.
 
-    Process dilution, base-addition dilution, and their sum are plotted with
-    culture volume. The corresponding inlet rates are calculated as dilution
-    rate times culture volume. Missing process or base dilution traces are
-    treated as zero, which supports operating modes without that action.
+    Medium feed, base, and acid rates are the recorded dilution rates times the
+    culture volume. The outflow panel shows continuous harvest or bleed and
+    cell-free permeate; emptying the reactor at the end of the batch is not
+    drawn as a flow. Missing inflow traces are treated as zero, and
+    streams that stay at zero are left out.
 
     Parameters
     ----------
     source : CellCultureSimulation, SimulationData, or BatchData
-        Result source resolved by
-        :func:`~animakinetica.analysis._visualization_utils.get_batch_data`.
+        Result source. Setpoint and limit lines need the parameters carried by
+        the first two forms and are omitted for a ``BatchData`` source.
     batch_number : int, default=1
         One-based logical-batch identifier. Ignored when ``source`` is a
         ``BatchData`` instance.
     layout_kwargs : dict, optional
-        Keyword arguments passed to :meth:`plotly.graph_objects.Figure.update_layout`.
+        Keyword arguments that override the default Plotly layout.
 
     Returns
     -------
     plotly.graph_objects.Figure
-        Figure with volume, dilution-rate, and inlet-rate trajectories.
+        Figure with volume, inflow, and outflow panels.
 
     Raises
     ------
@@ -224,114 +335,31 @@ def plot_batch_volume_feed(
     >>> fig = plot_batch_volume_feed(simulation.data, batch_number=1)
     >>> fig.show()
     """
-    # Get batch data
-    batch_data = get_batch_data(source, batch_number)
-    if batch_data is None:
-        raise ValueError(f"Batch {batch_number} not found")
-    
-    # Ensure data is in basic numpy/python types (not Parameter objects)
-    t = np.asarray(batch_data.t_points, dtype=float)
-    y = np.asarray(batch_data.y_points, dtype=float)
-    D_list = np.asarray(batch_data.D_list, dtype=float) if batch_data.D_list is not None else None
-    D_base_list = np.asarray(batch_data.D_base_list, dtype=float) if batch_data.D_base_list is not None else None
+    batch = _require_batch(source, batch_number)
+    t = np.asarray(batch.t_points, dtype=float)
+    volume = np.asarray(batch.y_points[5], dtype=float)
 
-    if D_list is None:
-        D_list = np.zeros_like(t)
-    if D_base_list is None:
-        D_base_list = np.zeros_like(t)
+    def inflow(dilution):
+        return np.zeros_like(t) if dilution is None else np.asarray(dilution, dtype=float) * volume
 
-    D_total_list = D_list + D_base_list
-    F_process_list = D_list * y[5]
-    F_base_list = D_base_list * y[5]
-    F_total_list = D_total_list * y[5]
+    cols = 3
+    fig = panel_grid(("Culture volume", "Flow in", "Continuous flow out"), cols)
+    add_panel(fig, 0, cols, t, [("Volume", volume, COLORS["volume"])], "L",
+              reference=("Maximum volume", get_parameter_float(source, "reactor.V_max")))
 
-    # Create figure with two subplots: Volume+Dilution Rate | Feed Rate
-    fig = make_subplots(
-        rows=1, cols=2,
-        subplot_titles=("Volume and Dilution Rate", "Feed Rate"),
-        specs=[[{"secondary_y": True}, {"secondary_y": False}]],
-        horizontal_spacing=0.12
-    )
-
-    # Volume on primary y-axis (left) of subplot 1
-    fig.add_trace(
-        go.Scatter(x=t, y=y[5], mode='lines',
-                  line=dict(color='#8c564b', width=2),
-                  name='Volume',
-                  hovertemplate='Time: %{x:.1f} h<br>Volume: %{y:.2f} L<extra></extra>'),
-        row=1, col=1, secondary_y=False
-    )
-
-    # Inlet dilution rates on secondary y-axis (right) of subplot 1
-    fig.add_trace(
-        go.Scatter(x=t, y=D_list, mode='lines',
-                  line=dict(color='#e377c2', width=2),
-                  name='Process Dilution Rate',
-                  hovertemplate='Time: %{x:.1f} h<br>D_process: %{y:.4f} 1/h<extra></extra>'),
-        row=1, col=1, secondary_y=True
-    )
-    fig.add_trace(
-        go.Scatter(x=t, y=D_base_list, mode='lines',
-                  line=dict(color='#d62728', width=2, dash='dot'),
-                  name='Base Dilution Rate',
-                  hovertemplate='Time: %{x:.1f} h<br>D_base: %{y:.4f} 1/h<extra></extra>'),
-        row=1, col=1, secondary_y=True
-    )
-    fig.add_trace(
-        go.Scatter(x=t, y=D_total_list, mode='lines',
-                  line=dict(color='#9467bd', width=2, dash='dash'),
-                  name='Total Inlet Dilution Rate',
-                  hovertemplate='Time: %{x:.1f} h<br>D_total: %{y:.4f} 1/h<extra></extra>'),
-        row=1, col=1, secondary_y=True
-    )
-
-    # Inlet rates in subplot 2
-    fig.add_trace(
-        go.Scatter(x=t, y=F_process_list, mode='lines',
-                  line=dict(color='#17becf', width=2),
-                  name='Process Feed Rate',
-                  hovertemplate='Time: %{x:.1f} h<br>F_process: %{y:.4f} L/h<extra></extra>'),
-        row=1, col=2
-    )
-    fig.add_trace(
-        go.Scatter(x=t, y=F_base_list, mode='lines',
-                  line=dict(color='#ff7f0e', width=2, dash='dot'),
-                  name='Base Feed Rate',
-                  hovertemplate='Time: %{x:.1f} h<br>F_base: %{y:.4f} L/h<extra></extra>'),
-        row=1, col=2
-    )
-    fig.add_trace(
-        go.Scatter(x=t, y=F_total_list, mode='lines',
-                  line=dict(color='#2ca02c', width=2, dash='dash'),
-                  name='Total Inlet Rate',
-                  hovertemplate='Time: %{x:.1f} h<br>F_total: %{y:.4f} L/h<extra></extra>'),
-        row=1, col=2
-    )
-
-    # Update axes
-    fig.update_xaxes(title_text="Time (h)", row=1, col=1)
-    fig.update_xaxes(title_text="Time (h)", row=1, col=2)
-    fig.update_yaxes(title_text="Volume (L)", row=1, col=1, secondary_y=False)
-    fig.update_yaxes(title_text="Dilution Rate (1/h)", row=1, col=1, secondary_y=True)
-    fig.update_yaxes(title_text="Feed Rate (L/h)", row=1, col=2)
-
-    # Update layout
-    default_layout = dict(
-        title_text=f"Batch {batch_number}: Volume and Inlet Rate Progression",
-        showlegend=True,
-        legend=dict(x=0.02, y=0.98, bgcolor='rgba(255,255,255,0.8)'),
-        height=400,
-        width=1400,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
+    flows = [
+        ("Medium feed", inflow(batch.D_list), COLORS["feed"]),
+        ("Base", inflow(batch.D_base_list), COLORS["base"]),
+        ("Acid", inflow(batch.D_acid_list), COLORS["acid"]),
+    ]
+    add_panel(fig, 1, cols, t, flows, "L/h", min_span=1.0, hide_zero=True)
+    step = {"shape": "vh"}
+    add_panel(fig, 2, cols, t, [
+        ("Harvest or bleed", _outflow_rate(batch.harvest_volume, t), COLORS["harvest"], step),
+        ("Permeate", _outflow_rate(batch.permeate_volume, t), COLORS["permeate"], step),
+    ], "L/h", min_span=1.0, hide_zero=True)
+    key = add_phases(fig, get_phases(source, batch))
+    return finish(fig, f"Batch {batch.batch_number}: volume and flows", key, layout_kwargs)
 
 
 def plot_batch_pH_control(
@@ -339,23 +367,21 @@ def plot_batch_pH_control(
     batch_number: int = 1,
     layout_kwargs: Optional[Dict] = None
 ) -> go.Figure:
-    """Plot pH-control and carbon-dioxide variables for one batch.
+    """Plot pH, carbon dioxide, osmolality, and base or acid addition.
 
-    The six panels show pH calculated from the hydrogen-ion state, base and
-    acid dilution rates, dissolved CO2 concentration, sodium concentration,
-    and the inlet gas CO2 mole fraction. The acid-rate panel remains empty
-    when no acid-addition trace is stored.
+    The base/acid and sodium panels appear only when base or acid was added.
+    Otherwise a note says that none was needed.
 
     Parameters
     ----------
     source : CellCultureSimulation, SimulationData, or BatchData
-        Result source resolved by
-        :func:`~animakinetica.analysis._visualization_utils.get_batch_data`.
+        Result source. Setpoint and limit lines need the parameters carried by
+        the first two forms and are omitted for a ``BatchData`` source.
     batch_number : int, default=1
         One-based logical-batch identifier. Ignored when ``source`` is a
         ``BatchData`` instance.
     layout_kwargs : dict, optional
-        Keyword arguments passed to :meth:`plotly.graph_objects.Figure.update_layout`.
+        Keyword arguments that override the default Plotly layout.
 
     Returns
     -------
@@ -367,133 +393,43 @@ def plot_batch_pH_control(
     ValueError
         If the selected batch is absent, or required pH-control traces were
         not stored. Detailed traces are normally available only when the
-        simulation ran with ``performance_mode=False``.
+        simulation ran with ``store_batches=True``.
 
     Examples
     --------
     >>> fig = plot_batch_pH_control(simulation, batch_number=1)
     >>> fig.show()
     """
-    # Get batch data
-    batch_data = get_batch_data(source, batch_number)
-    if batch_data is None:
-        raise ValueError(f"Batch {batch_number} not found")
-    
-    # Ensure data is in basic numpy/python types (not Parameter objects)
-    t = np.asarray(batch_data.t_points, dtype=float)
-    y = np.asarray(batch_data.y_points, dtype=float)
-    
-    # Check if pH control data is available
-    if batch_data.D_base_list is None or batch_data.C_CO2_list is None:
+    batch = _require_batch(source, batch_number)
+    if not has_trace(batch.C_CO2_list):
         raise ValueError(f"pH control data not available for batch {batch_number}")
-    
-    # Extract D_acid (may be None for simulations without acid addition)
-    D_acid_list = np.asarray(batch_data.D_acid_list, dtype=float) if batch_data.D_acid_list is not None else None
-    
-    # Create subplots: 1 row, 6 columns
-    fig = make_subplots(
-        rows=1, cols=6,
-        subplot_titles=(
-            "pH",
-            "Base Addition Rate",
-            "Acid Addition Rate",
-            "Dissolved CO₂",
-            "Na⁺ Concentration",
-            "y_CO₂ in gas phase"
-        ),
-        horizontal_spacing=0.08
-    )
-    
-    # Define colors
-    colors = ['#1f77b4', '#d62728', '#e377c2', '#9467bd', '#ff7f0e', '#2ca02c']
-    
-    # 1. pH (calculated from H+ concentration, y[8])
-    C_H = y[8] if y.shape[0] > 8 else None
-    if C_H is not None:
-        pH = -np.log10(C_H + 1e-14)  # Add small value to avoid log(0)
-        fig.add_trace(
-            go.Scatter(x=t, y=pH, mode='lines',
-                      line=dict(color=colors[0], width=2),
-                      name='pH',
-                      hovertemplate='Time: %{x:.1f} h<br>pH: %{y:.2f}<extra></extra>'),
-            row=1, col=1
-        )
-    
-    # 2. Base dilution rate
-    D_base = np.asarray(batch_data.D_base_list, dtype=float)
-    fig.add_trace(
-        go.Scatter(x=t, y=D_base, mode='lines',
-                  line=dict(color=colors[1], width=2),
-                  name='D_base',
-                  hovertemplate='Time: %{x:.1f} h<br>D_base: %{y:.4f} 1/h<extra></extra>'),
-        row=1, col=2
-    )
-    
-    # 3. Acid dilution rate
-    if D_acid_list is not None:
-        fig.add_trace(
-            go.Scatter(x=t, y=D_acid_list, mode='lines',
-                      line=dict(color=colors[2], width=2),
-                      name='D_acid',
-                      hovertemplate='Time: %{x:.1f} h<br>D_acid: %{y:.4f} 1/h<extra></extra>'),
-            row=1, col=3
-        )
-    
-    # 4. Dissolved CO2
-    C_CO2 = np.asarray(batch_data.C_CO2_list, dtype=float)
-    fig.add_trace(
-        go.Scatter(x=t, y=C_CO2, mode='lines',
-                  line=dict(color=colors[3], width=2),
-                  name='C_CO₂',
-                  hovertemplate='Time: %{x:.1f} h<br>C_CO₂: %{y:.2f} mmol/L<extra></extra>'),
-        row=1, col=4
-    )
-    
-    # 5. Added sodium concentration from base/acid addition (y[9])
-    C_Na = y[9] if y.shape[0] > 9 else None
-    if C_Na is not None:
-        fig.add_trace(
-            go.Scatter(x=t, y=C_Na, mode='lines',
-                      line=dict(color=colors[4], width=2),
-                      name='Added Na⁺',
-                      hovertemplate='Time: %{x:.1f} h<br>Added Na⁺: %{y:.1f} mmol/L<extra></extra>'),
-            row=1, col=5
-        )
-    
-    # 6. CO2 in gas phase
-    y_CO2_gas = np.asarray(batch_data.y_CO2_list, dtype=float)
-    fig.add_trace(
-        go.Scatter(x=t, y=y_CO2_gas, mode='lines',
-                  line=dict(color=colors[5], width=2),
-                  name='y_CO₂ (gas)',
-                  hovertemplate='Time: %{x:.1f} h<br>y_CO₂ (gas): %{y:.2f}<extra></extra>'),
-        row=1, col=6
-    )
 
-    # Update axes
-    for col in range(1, 7):
-        fig.update_xaxes(title_text="Time (h)", row=1, col=col)
-    
-    fig.update_yaxes(title_text="pH", row=1, col=1)
-    fig.update_yaxes(title_text="D_base (1/h)", row=1, col=2)
-    fig.update_yaxes(title_text="D_acid (1/h)", row=1, col=3)
-    fig.update_yaxes(title_text="C_CO₂ (mmol/L)", row=1, col=4)
-    fig.update_yaxes(title_text="Added Na⁺ (mmol/L)", row=1, col=5)
-    fig.update_yaxes(title_text="y_CO₂ (gas)", row=1, col=6)
-    
-    # Update layout
-    default_layout = dict(
-        title_text=f"Batch {batch_number}: pH Control Parameters",
-        showlegend=False,
-        height=400,
-        width=2100,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
+    t = np.asarray(batch.t_points, dtype=float)
+    y = np.asarray(batch.y_points, dtype=float)
+    additions = [
+        ("Base", batch.D_base_list, COLORS["base"]),
+        ("Acid", batch.D_acid_list, COLORS["acid"]),
+    ]
+    has_additions = any(v is not None and np.any(np.abs(v) > 1e-12) for _, v, _ in additions)
+
+    titles = ["pH", "Dissolved CO₂", "CO₂ in inlet gas", "Total dissolved carbon", "Osmolality"]
+    if has_additions:
+        titles += ["Base and acid addition", "Sodium added with base"]
+    cols = 3
+    fig = panel_grid(titles, cols)
+    add_panel(fig, 0, cols, t, [("pH", -np.log10(np.maximum(y[8], 1e-14)), COLORS["control"])],
+              "pH", min_span=0.4, zero_floor=False, fmt=".2f",
+              reference=("Setpoint", get_parameter_float(source, "reactor.pH_setpoint")))
+    add_panel(fig, 1, cols, t, [("Dissolved CO₂", batch.C_CO2_list, COLORS["co2"])], "mmol/L")
+    add_panel(fig, 2, cols, t, [("Inlet CO₂", 100 * np.asarray(batch.y_CO2_list, dtype=float), COLORS["co2"])],
+              "mol%")
+    add_panel(fig, 3, cols, t, [("Total dissolved carbon", y[7], COLORS["co2"])], "mmol/L")
+    add_panel(fig, 4, cols, t, [("Osmolality", batch.osm_list, COLORS["osmolality"])],
+              "mOsm/kg", min_span=40, zero_floor=False, fmt=".0f")
+    if has_additions:
+        add_panel(fig, 5, cols, t, additions, "1/h")
+        add_panel(fig, 6, cols, t, [("Added Na⁺", y[9], COLORS["base"])], "mmol/L")
+    else:
+        add_note(fig, "No base or acid was added in this batch.")
+    key = add_phases(fig, get_phases(source, batch))
+    return finish(fig, f"Batch {batch.batch_number}: CO₂, pH and osmolality", key, layout_kwargs)

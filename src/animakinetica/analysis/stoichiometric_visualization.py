@@ -10,16 +10,24 @@ integration. It accepts a completed
 
 Yield histories are available only when detailed batch logging is enabled.
 Run :meth:`~animakinetica.core.simulation.CellCultureSimulation.run_simulation`
-with stored batch data; performance-mode evaluations do not retain these
+with stored batch data; summary-only evaluations do not retain these
 traces. Batch identifiers are one-based unless ``source`` is already a
 ``BatchData`` instance.
 """
 
 from typing import Optional, Dict, Union, TYPE_CHECKING
 
+import numpy as np
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
+from animakinetica.analysis._plot_style import (
+    COLORS,
+    add_panel,
+    add_phases,
+    finish,
+    get_phases,
+    panel_grid,
+)
 from animakinetica.analysis._visualization_utils import get_batch_data
 
 if TYPE_CHECKING:
@@ -58,14 +66,13 @@ def plot_stoichiometric_yields(
         ``SimulationData`` source.
     layout_kwargs : dict, optional
         Plotly layout keyword arguments merged into the default layout. Values
-        supplied here override the default title, dimensions, template, hover
-        mode, and legend visibility.
+        supplied here override the default layout.
 
     Returns
     -------
     plotly.graph_objects.Figure
-        Interactive 3-by-3 subplot figure. Seven panels contain yield time
-        courses in mol/mol; the final two panels are empty.
+        Seven yield time courses, or a table of values when every yield is
+        constant during the batch.
 
     Raises
     ------
@@ -83,85 +90,47 @@ def plot_stoichiometric_yields(
     labels. For fixed stoichiometry, the trajectories are normally constant.
     Under excess-coupled stoichiometry, they can vary with the kinetic state.
     """
-    batch_data = get_batch_data(source, batch_number)
-    if batch_data is None:
+    batch = get_batch_data(source, batch_number)
+    if batch is None:
         raise ValueError(f"Batch {batch_number} not found")
 
-    t = batch_data.t_points
-
-    y_series = {
-        "Y_Glc/X": batch_data.Y_Glc_X_list,
-        "Y_Lac/Glc": batch_data.Y_Lac_Glc_list,
-        "Y_Gln/Glc": batch_data.Y_Gln_Glc_list,
-        "Y_O2/Glc": batch_data.Y_O2_Glc_list,
-        "Y_CO2/Glc": batch_data.Y_CO2_Glc_list,
-        "Y_AA/Glc": batch_data.Y_AA_Glc_list,
-        "Y_Amm/Gln": batch_data.Y_Amm_Gln_list,
-    }
-
-    missing = [name for name, values in y_series.items() if values is None]
+    yields = [
+        ("Glucose per biomass", batch.Y_Glc_X_list, "mol/mol DCM", COLORS["glucose"]),
+        ("Lactate per glucose", batch.Y_Lac_Glc_list, "mol/mol", COLORS["lactate"]),
+        ("Glutamine per glucose", batch.Y_Gln_Glc_list, "mol/mol", COLORS["glutamine"]),
+        ("O₂ per glucose", batch.Y_O2_Glc_list, "mol/mol", COLORS["oxygen"]),
+        ("CO₂ per glucose", batch.Y_CO2_Glc_list, "mol/mol", COLORS["co2"]),
+        ("Amino acids per glucose", batch.Y_AA_Glc_list, "mol/mol", COLORS["amino_acids"]),
+        ("Ammonia per glutamine", batch.Y_Amm_Gln_list, "mol/mol", COLORS["ammonia"]),
+    ]
+    missing = [name for name, values, *_ in yields if values is None or np.size(values) == 0]
     if missing:
         raise ValueError(
             "Missing stoichiometric yield arrays in BatchData: "
             + ", ".join(missing)
             + ". Re-run simulation with detailed logging enabled."
         )
+    title = f"Batch {batch.batch_number}: stoichiometric yields"
 
-    fig = make_subplots(
-        rows=3,
-        cols=3,
-        subplot_titles=(
-            "Y_Glc/X",
-            "Y_Lac/Glc",
-            "Y_Gln/Glc",
-            "Y_O2/Glc",
-            "Y_CO2/Glc",
-            "Y_AA/Glc",
-            "Y_Amm/Gln",
-            "",
-            "",
-        ),
-        vertical_spacing=0.10,
-        horizontal_spacing=0.10,
-    )
-
-    traces = [
-        ("Y_Glc/X", "#1F77B4", 1, 1),
-        ("Y_Lac/Glc", "#FF7F0E", 1, 2),
-        ("Y_Gln/Glc", "#2CA02C", 1, 3),
-        ("Y_O2/Glc", "#D62728", 2, 1),
-        ("Y_CO2/Glc", "#9467BD", 2, 2),
-        ("Y_AA/Glc", "#8C564B", 2, 3),
-        ("Y_Amm/Gln", "#17BECF", 3, 1),
-    ]
-
-    for series_name, color, row, col in traces:
-        fig.add_trace(
-            go.Scatter(
-                x=t,
-                y=y_series[series_name],
-                mode="lines",
-                name=series_name,
-                line=dict(color=color, width=2),
+    if all(np.ptp(values) <= 1e-6 * max(abs(np.mean(values)), 1e-12) for _, values, *_ in yields):
+        fig = go.Figure(go.Table(
+            columnwidth=[3, 1, 2],
+            header=dict(values=["Yield", "Value", "Unit"], align="left"),
+            cells=dict(
+                values=[
+                    [name for name, *_ in yields],
+                    [f"{float(np.mean(values)):.4g}" for _, values, *_ in yields],
+                    [unit for *_, unit, _ in yields],
+                ],
+                align="left", height=28,
             ),
-            row=row,
-            col=col,
-        )
-        fig.update_xaxes(title_text="Time (h)", row=row, col=col)
-        fig.update_yaxes(title_text="Yield (mol/mol)", row=row, col=col)
+        ))
+        fig.update_layout(height=400, width=800)
+        return finish(fig, title, "Yields are constant during this batch", layout_kwargs)
 
-    default_layout = dict(
-        title=f"Stoichiometric Yield Coefficients - Batch {batch_number}",
-        title_x=0.5,
-        height=900,
-        width=1300,
-        template="plotly_white",
-        hovermode="x unified",
-        showlegend=False,
-    )
-
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-
-    fig.update_layout(**default_layout)
-    return fig
+    cols = 3
+    fig = panel_grid([name for name, *_ in yields], cols)
+    for i, (name, values, unit, color) in enumerate(yields):
+        add_panel(fig, i, cols, batch.t_points, [(name, values, color)], unit)
+    key = add_phases(fig, get_phases(source, batch))
+    return finish(fig, title, key, layout_kwargs)

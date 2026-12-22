@@ -8,7 +8,7 @@ figure includes dissolved oxygen (DO), agitation speed, gas flow, inlet oxygen
 mole fraction, power input per liquid volume, and superficial gas velocity.
 
 Detailed gas-control histories are available only when the simulation was run
-with ``performance_mode=False``. Gas flow is reported in vvh (gas volume per
+with ``store_batches=True``. Gas flow is reported in vvh (gas volume per
 liquid volume per hour); cumulative gas use is calculated from this flow and
 the simulated liquid volume, then displayed in m³.
 """
@@ -16,9 +16,20 @@ the simulated liquid volume, then displayed in m³.
 # Imports
 import numpy as np
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 from typing import Optional, Dict, Union, TYPE_CHECKING
 
+from animakinetica.analysis._plot_style import (
+    BATCH_BOUNDARY_KEY,
+    COLORS,
+    add_batch_boundaries,
+    add_panel,
+    add_phases,
+    finish,
+    get_parameter_float,
+    get_phases,
+    has_trace,
+    panel_grid,
+)
 from animakinetica.analysis._visualization_utils import get_batch_data, get_simulation_data
 
 if TYPE_CHECKING:
@@ -78,136 +89,45 @@ def plot_batch_gas_transfer(
     Notes
     -----
     Gas-control histories are not retained for simulations run with
-    ``performance_mode=True``. Units are mmol/L for DO, rpm for agitation,
+    ``store_batches=False``. Units are mmol/L for DO, rpm for agitation,
     vvh for gas flow, W/m³ for power input per volume, and m/s for superficial
-    gas velocity.
+    gas velocity, converted to mm/s in the figure. O₂ in the inlet gas is
+    shown in mol%.
 
     Examples
     --------
     >>> from animakinetica.core.simulation import CellCultureSimulation
     >>> from animakinetica.analysis.gas_visualization import plot_batch_gas_transfer
-    >>> sim = CellCultureSimulation(params, performance_mode=False)
+    >>> sim = CellCultureSimulation(params)
     >>> sim.run_simulation()
     >>> fig = plot_batch_gas_transfer(sim, batch_number=1)
     >>> fig.show()
     """
-    # Get batch data
-    batch_data = get_batch_data(source, batch_number)
-    if batch_data is None:
+    batch = get_batch_data(source, batch_number)
+    if batch is None:
         raise ValueError(f"Batch {batch_number} not found")
-    
-    # Ensure data is in basic numpy/python types (not Parameter objects)
-    t = np.asarray(batch_data.t_points, dtype=float)
-    y = np.asarray(batch_data.y_points, dtype=float)
-    
-    # Check if gas transfer data is available
-    if (batch_data.N_list is None or batch_data.Fg_list is None or 
-        batch_data.y_O2_list is None):
+    if not all(has_trace(v) for v in (batch.N_list, batch.Fg_list, batch.y_O2_list)):
         raise ValueError(f"Gas transfer data not available for batch {batch_number}")
-    
-    # Create subplots: 2 rows, 3 columns
-    fig = make_subplots(
-        rows=2, cols=3,
-        subplot_titles=(
-            "Dissolved Oxygen",
-            "Stirring Speed",
-            "Gas Flow Rate",
-            "O₂ Mole Fraction",
-            "Power Input per Volume",
-            "Superficial Gas Velocity"
-        ),
-        horizontal_spacing=0.08,
-        vertical_spacing=0.14
-    )
-    
-    # Define colors
-    colors = ['#17becf', '#bcbd22', '#7f7f7f', '#e377c2', '#1f77b4', '#ff7f0e']
-    
-    # Dissolved oxygen is tracked as y[6] in the ODE system
-    dissolved_O2 = y[6] if y.shape[0] > 6 else None
-    
-    if dissolved_O2 is not None:
-        fig.add_trace(
-            go.Scatter(x=t, y=dissolved_O2, mode='lines',
-                      line=dict(color=colors[0], width=2),
-                      name='Dissolved O₂',
-                      hovertemplate='Time: %{x:.1f} h<br>DO: %{y:.3f} mmol/L<extra></extra>'),
-            row=1, col=1
-        )
-    
-    # Stirring speed
-    fig.add_trace(
-        go.Scatter(x=t, y=batch_data.N_list, mode='lines',
-                  line=dict(color=colors[1], width=2),
-                  name='Stirring Speed',
-                  hovertemplate='Time: %{x:.1f} h<br>N: %{y:.1f} rpm<extra></extra>'),
-        row=1, col=2
-    )
-    
-    # Gas flow rate
-    fig.add_trace(
-        go.Scatter(x=t, y=batch_data.Fg_list, mode='lines',
-                  line=dict(color=colors[2], width=2),
-                  name='Gas Flow Rate',
-                  hovertemplate='Time: %{x:.1f} h<br>Fg: %{y:.3f} vvh<extra></extra>'),
-        row=1, col=3
-    )
-    
-    # Partial oxygen pressure
-    fig.add_trace(
-        go.Scatter(x=t, y=batch_data.y_O2_list, mode='lines',
-                  line=dict(color=colors[3], width=2),
-                  name='y_O₂',
-                  hovertemplate='Time: %{x:.1f} h<br>y_O₂: %{y:.3f}<extra></extra>'),
-        row=2, col=1
-    )
 
-    if batch_data.P_over_V_list is not None:
-        fig.add_trace(
-            go.Scatter(x=t, y=batch_data.P_over_V_list, mode='lines',
-                      line=dict(color=colors[4], width=2),
-                      name='P/V',
-                      hovertemplate='Time: %{x:.1f} h<br>P/V: %{y:.2f} W/m³<extra></extra>'),
-            row=2, col=2
-        )
-
-    if batch_data.v_s_list is not None:
-        fig.add_trace(
-            go.Scatter(x=t, y=batch_data.v_s_list, mode='lines',
-                      line=dict(color=colors[5], width=2),
-                      name='vₛ',
-                      hovertemplate='Time: %{x:.1f} h<br>vₛ: %{y:.5f} m/s<extra></extra>'),
-            row=2, col=3
-        )
-    
-    # Update axes
-    for row in range(1, 3):
-        for col in range(1, 4):
-            fig.update_xaxes(title_text="Time (h)", row=row, col=col)
-    
-    fig.update_yaxes(title_text="DO (mmol/L)", row=1, col=1)
-    fig.update_yaxes(title_text="RPM", row=1, col=2)
-    fig.update_yaxes(title_text="vvh", row=1, col=3)
-    fig.update_yaxes(title_text="Mole Fraction", row=2, col=1)
-    fig.update_yaxes(title_text="W/m³", row=2, col=2)
-    fig.update_yaxes(title_text="m/s", row=2, col=3)
-    
-    # Update layout
-    default_layout = dict(
-        title_text=f"Batch {batch_number}: Gas Transfer and Hydrodynamic Parameters",
-        showlegend=False,
-        height=750,
-        width=1400,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
+    t = np.asarray(batch.t_points, dtype=float)
+    velocity = None if batch.v_s_list is None else 1000 * np.asarray(batch.v_s_list, dtype=float)
+    cols = 3
+    fig = panel_grid((
+        "Dissolved oxygen", "Stirring speed", "Power input",
+        "Gas flow rate", "O₂ in inlet gas", "Superficial gas velocity",
+    ), cols)
+    control = COLORS["control"]
+    setpoint = get_parameter_float(source, "reactor.DO_setpoint")
+    add_panel(fig, 0, cols, t, [("Dissolved O₂", batch.y_points[6], COLORS["oxygen"])],
+              "mmol/L", min_span=2 * (setpoint or 0), reference=("Setpoint", setpoint))
+    add_panel(fig, 1, cols, t, [("Stirring speed", batch.N_list, control)], "rpm")
+    add_panel(fig, 2, cols, t, [("Power input", batch.P_over_V_list, control)], "W/m³")
+    add_panel(fig, 3, cols, t, [("Gas flow", batch.Fg_list, control)], "L gas/L/h")
+    add_panel(fig, 4, cols, t, [("Inlet O₂", 100 * np.asarray(batch.y_O2_list, dtype=float), COLORS["oxygen"])],
+              "mol%")
+    add_panel(fig, 5, cols, t, [("Gas velocity", velocity, control)], "mm/s")
+    key = add_phases(fig, get_phases(source, batch))
+    return finish(fig, f"Batch {batch.batch_number}: oxygen and mixing", key, layout_kwargs)
 
 
 def plot_simulation_cumulative_gas_use(
@@ -261,7 +181,7 @@ def plot_simulation_cumulative_gas_use(
     --------
     >>> from animakinetica.core.simulation import CellCultureSimulation
     >>> from animakinetica.analysis.gas_visualization import plot_simulation_cumulative_gas_use
-    >>> sim = CellCultureSimulation(params, performance_mode=False)
+    >>> sim = CellCultureSimulation(params)
     >>> sim.run_simulation(number_of_batches=10)
     >>> fig = plot_simulation_cumulative_gas_use(sim, max_batches=5)
     >>> fig.show()
@@ -277,6 +197,7 @@ def plot_simulation_cumulative_gas_use(
     
     t_offset = 0
     cumul_gas_offset = 0
+    batch_ends = []
     
     for batch_idx in range(n_batches):
         batch = sim_data.batches[batch_idx]
@@ -314,37 +235,13 @@ def plot_simulation_cumulative_gas_use(
         
         # Update offsets for next batch
         t_offset = t_batch[-1]
+        batch_ends.append(t_offset)
         cumul_gas_offset = gas_cumul_batch[-1]
     
-    # Create figure
-    fig = go.Figure()
-    
-    fig.add_trace(
-        go.Scatter(x=all_times, y=all_gas_use, mode='lines',
-                  line=dict(color='#17becf', width=2),
-                  name='Cumulative Gas Use',
-                  fill='tozeroy',
-                  hovertemplate='Time: %{x:.1f} h<br>Gas Use: %{y:.2f} m³<extra></extra>')
-    )
-    
-    # Get simulation type for title
-    sim_type = getattr(sim_data, 'simulation_type', 'Simulation')
-    
-    # Update layout
-    default_layout = dict(
-        title_text=f"Cumulative Gas Use - {sim_type}",
-        xaxis_title="Time (h)",
-        yaxis_title="Gas Volume (m³)",
-        showlegend=False,
-        height=400,
-        width=800,
-        font=dict(size=12),
-        template='plotly_white'
-    )
-    
-    if layout_kwargs:
-        default_layout.update(layout_kwargs)
-    
-    fig.update_layout(**default_layout)
-    
-    return fig
+    fig = panel_grid(("Inlet gas volume",), 1)
+    add_panel(fig, 0, 1, np.asarray(all_times),
+              [("Inlet gas", all_gas_use, COLORS["control"])], "m³")
+    add_batch_boundaries(fig, batch_ends)
+    return finish(fig, f"Cumulative gas use: {sim_data.simulation_type}",
+                  BATCH_BOUNDARY_KEY if n_batches > 1 else "",
+                  {"width": 1000, **(layout_kwargs or {})})

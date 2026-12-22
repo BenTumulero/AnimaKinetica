@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 import streamlit as st
 
@@ -61,25 +61,29 @@ def batch_selector(model: DashboardModel, key_prefix: str = "batch") -> int:
     )
 
 
-def render_state_trajectories(batch: Any) -> None:
-    """Render state-trajectory line plots from a batch time-series DataFrame.
+def render_state_trajectories(batch: Any, columns: Sequence[str]) -> None:
+    """Render one panel per listed column of a batch time-series DataFrame.
 
     Used by the Excel backend, where no live `SimulationData` object exists.
     """
     import plotly.express as px
 
-    if batch.time_series_df is None:
+    df = batch.time_series_df if batch is not None else None
+    time_col = "Time (h)"
+    if df is None or time_col not in df.columns:
         show_placeholder("No state trajectories available for this batch.")
         return
-    df = batch.time_series_df
-    time_col = "Time (h)"
-    if time_col not in df.columns:
-        show_placeholder(f"Time column '{time_col}' not found in batch data.")
+    value_vars = [c for c in columns if c in df.columns]
+    if not value_vars:
+        show_placeholder("These trajectories are not in the Excel export.")
         return
-    value_vars = [c for c in df.columns if c != time_col]
     long_df = df.melt(id_vars=time_col, value_vars=value_vars,
                       var_name="Variable", value_name="Value")
-    fig = px.line(long_df, x=time_col, y="Value", color="Variable",
-                  facet_col="Variable", facet_col_wrap=3, markers=False)
-    fig.update_layout(height=300 * ((len(value_vars) + 2) // 3), showlegend=False)
+    fig = px.line(long_df, x=time_col, y="Value", facet_col="Variable",
+                  facet_col_wrap=2, facet_row_spacing=0.15)
+    fig.for_each_annotation(lambda a: a.update(text=a.text.split("=")[-1]))
+    fig.update_yaxes(matches=None, showticklabels=True, title_text=None,
+                     rangemode="tozero")
+    fig.update_layout(height=100 + 280 * ((len(value_vars) + 1) // 2),
+                      template="plotly_white")
     st.plotly_chart(fig, width='stretch')

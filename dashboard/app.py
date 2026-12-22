@@ -164,7 +164,6 @@ def main() -> None:
     import views.overview as pg_overview
     import views.batch_profiles as pg_profiles
     import views.gas_ph as pg_gas_ph
-    import views.kinetics as pg_kinetics
     import views.stoichiometry as pg_stoichiometry
     import views.process as pg_process
     import views.closure as pg_closure
@@ -193,22 +192,22 @@ def main() -> None:
         batch_number = batch_selector(model, key_prefix="single_batch")
 
         subtabs = st.tabs(
-            ["Biomass & Metabolites", "Volume and Feed", "Gas", "pH",
-             "Kinetics", "Stoichiometry"]
+            ["Cells and growth", "Nutrients and metabolites", "Volume and flows",
+             "Oxygen and mixing", "CO₂, pH and osmolality", "Stoichiometry"]
         )
-        (sub_biomass, sub_volume, sub_gas, sub_ph, sub_kinetics,
+        (sub_growth, sub_metabolism, sub_volume, sub_oxygen, sub_ph,
          sub_stoich) = subtabs
 
-        with sub_biomass:
-            pg_profiles.render_biomass_metabolites(model, batch_number)
+        with sub_growth:
+            pg_profiles.render_growth(model, batch_number)
+        with sub_metabolism:
+            pg_profiles.render_metabolism(model, batch_number)
         with sub_volume:
-            pg_profiles.render_volume_feed(model, batch_number)
-        with sub_gas:
+            pg_profiles.render_volume_flows(model, batch_number)
+        with sub_oxygen:
             pg_gas_ph.render_gas(model, batch_number)
         with sub_ph:
             pg_gas_ph.render_ph(model, batch_number)
-        with sub_kinetics:
-            pg_kinetics.render(model, batch_number)
         with sub_stoich:
             pg_stoichiometry.render(model, batch_number)
 
@@ -220,24 +219,20 @@ def main() -> None:
         max_batches = pg_process.max_batches_selector(model)
 
         subtabs = st.tabs(
-            ["Cultivation Summary", "Concatenated Profiles", "Harvest",
-             "Medium use", "Base use", "Gas use", "CHON Closure"]
+            ["Batch comparison", "Profiles", "Harvest", "Resource use",
+             "CHON closure"]
         )
-        (sub_cult, sub_profiles, sub_harvest, sub_medium, sub_base,
-         sub_gasuse, sub_closure) = subtabs
+        (sub_compare, sub_profiles, sub_harvest, sub_resources,
+         sub_closure) = subtabs
 
-        with sub_cult:
-            pg_process.render_cultivation_summary(model)
+        with sub_compare:
+            pg_process.render_batch_comparison(model)
         with sub_profiles:
             pg_process.render_concatenated_profiles(model, max_batches)
         with sub_harvest:
             pg_process.render_harvest(model, max_batches)
-        with sub_medium:
-            pg_process.render_medium_use(model, max_batches)
-        with sub_base:
-            pg_process.render_base_use(model, max_batches)
-        with sub_gasuse:
-            pg_process.render_gas_use(model, max_batches)
+        with sub_resources:
+            pg_process.render_resource_use(model, max_batches)
         with sub_closure:
             pg_closure.render(model)
 

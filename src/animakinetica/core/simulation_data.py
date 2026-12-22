@@ -23,7 +23,7 @@ Examples
 # Imports
 from pathlib import Path
 import numpy as np
-from typing import Optional, Dict, List, Any, Union
+from typing import Optional, Dict, List, Any, Tuple, Union
 from dataclasses import dataclass, field
 from datetime import datetime
 import pandas as pd
@@ -783,6 +783,8 @@ class BatchData:
     C_buffer_list: Optional[np.ndarray] = None  # Buffer concentrations (n_buffers × n_points, mmol/L)
     dC_H_dt_from_buffer_list: Optional[np.ndarray] = None  # H+ rate from buffer re-equilibration (mmol/L/h)
     dC_H_dt_from_Amm_list: Optional[np.ndarray] = None  # H+ rate from ammonia production (mmol/L/h)
+    # ODE phases in execution order: (phase name, start, end) in batch time (h)
+    phases: Optional[List[Tuple[str, float, float]]] = None
     
     
     # Plotting API on Batchdata
@@ -800,10 +802,42 @@ class BatchData:
             Biomass and metabolite figure for this batch.
         """
         from animakinetica.analysis.batch_visualization import plot_batch_biomass_metabolites
-        return plot_batch_biomass_metabolites(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_batch_biomass_metabolites(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
+    def plot_growth(self, layout_kwargs: Optional[Dict] = None):
+        """Plot cell density, growth rate, and growth-limiting factors.
+
+        Parameters
+        ----------
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Growth figure for this batch.
+        """
+        from animakinetica.analysis.batch_visualization import plot_batch_growth
+        return plot_batch_growth(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
+
+    def plot_metabolism(self, layout_kwargs: Optional[Dict] = None):
+        """Plot metabolite concentrations with their specific rates.
+
+        Parameters
+        ----------
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Metabolism figure for this batch.
+        """
+        from animakinetica.analysis.batch_visualization import plot_batch_metabolism
+        return plot_batch_metabolism(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
+
     def plot_volume_feed(self, layout_kwargs: Optional[Dict] = None):
-        """Plot working volume, dilution rates, and inlet rates.
+        """Plot culture volume and the liquid flows in and out.
 
         Parameters
         ----------
@@ -816,7 +850,7 @@ class BatchData:
             Volume and inlet-rate figure for this batch.
         """
         from animakinetica.analysis.batch_visualization import plot_batch_volume_feed
-        return plot_batch_volume_feed(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_batch_volume_feed(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
     def plot_gas_transfer(self, layout_kwargs: Optional[Dict] = None):
         """Plot dissolved oxygen and gas-transfer operating variables.
@@ -832,7 +866,7 @@ class BatchData:
             Gas-transfer and hydrodynamics figure for this batch.
         """
         from animakinetica.analysis.gas_visualization import plot_batch_gas_transfer
-        return plot_batch_gas_transfer(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_batch_gas_transfer(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
     def plot_nutrient_factors(self, layout_kwargs: Optional[Dict] = None):
         """Plot nutrient-limitation factors over time.
@@ -848,7 +882,7 @@ class BatchData:
             Nutrient-factor figure for this batch.
         """
         from animakinetica.analysis.kinetic_visualization import plot_simulated_NFs
-        return plot_simulated_NFs(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_simulated_NFs(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
     def plot_inhibition_factors(self, layout_kwargs: Optional[Dict] = None):
         """Plot inhibition factors over time.
@@ -864,7 +898,7 @@ class BatchData:
             Inhibition-factor figure for this batch.
         """
         from animakinetica.analysis.kinetic_visualization import plot_simulated_IFs
-        return plot_simulated_IFs(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_simulated_IFs(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
     def plot_kinetic_rates(self, layout_kwargs: Optional[Dict] = None):
         """Plot specific growth and uptake/production rates.
@@ -880,7 +914,7 @@ class BatchData:
             Kinetic-rate figure for this batch.
         """
         from animakinetica.analysis.kinetic_visualization import plot_kinetic_rates
-        return plot_kinetic_rates(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_kinetic_rates(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
     def plot_kinetics(self, layout_kwargs: Optional[Dict] = None):
         """Plot nutrient, inhibition, lag, growth, and rate trajectories.
@@ -896,7 +930,7 @@ class BatchData:
             Comprehensive kinetic-state figure for this batch.
         """
         from animakinetica.analysis.kinetic_visualization import plot_kinetics
-        return plot_kinetics(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_kinetics(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
 
     def plot_stoichiometric_yields(self, layout_kwargs: Optional[Dict] = None):
         """Plot tracked stoichiometric yield coefficients.
@@ -912,7 +946,7 @@ class BatchData:
             Stoichiometric-yield figure for this batch.
         """
         from animakinetica.analysis.stoichiometric_visualization import plot_stoichiometric_yields
-        return plot_stoichiometric_yields(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_stoichiometric_yields(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
     def plot_pH_control(self, layout_kwargs: Optional[Dict] = None):
         """Plot pH-control state, acid/base rates, and carbon-dioxide control.
@@ -928,7 +962,7 @@ class BatchData:
             pH-control figure for this batch.
         """
         from animakinetica.analysis.batch_visualization import plot_batch_pH_control
-        return plot_batch_pH_control(self, batch_number=1, layout_kwargs=layout_kwargs)
+        return plot_batch_pH_control(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
 
 class BatchDataAccumulator:
     """Combine sequential ODE phases into a single logical batch.
@@ -1000,6 +1034,7 @@ class BatchDataAccumulator:
         self._last_termination_reason: str = "Unknown"
         self._initial_state_rejected: bool = False
         self._phase_durations_h: dict[str, float] = {}
+        self._phases: List[Tuple[str, float, float]] = []
 
     # ------------------------------------------------------------------
     # Properties
@@ -1051,6 +1086,10 @@ class BatchDataAccumulator:
         if phase_name is not None:
             self._phase_durations_h[phase_name] = (
                 self._phase_durations_h.get(phase_name, 0.0) + float(phase_data.t_end)
+            )
+            phase_start = 0.0 if self._t is None else float(self._t[-1])
+            self._phases.append(
+                (phase_name, phase_start, phase_start + float(phase_data.t_end))
             )
 
         if self._t is None:
@@ -1132,6 +1171,7 @@ class BatchDataAccumulator:
             termination_reason=termination_reason or self._last_termination_reason,
             initial_state_rejected=self._initial_state_rejected,
             C_buffer_list=self._C_buffer,
+            phases=list(self._phases) or None,
             **self._arrays,
         )
 
@@ -2968,8 +3008,44 @@ class SimulationData:
         from animakinetica.analysis.batch_visualization import plot_batch_biomass_metabolites
         return plot_batch_biomass_metabolites(self, batch_number=batch_number, layout_kwargs=layout_kwargs)
     
+    def plot_growth(self, batch_number: int = 1, layout_kwargs: Optional[Dict] = None):
+        """Plot cell density, growth rate, and growth-limiting factors.
+
+        Parameters
+        ----------
+        batch_number : int, default=1
+            One-based batch identifier.
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Growth figure for the selected batch.
+        """
+        from animakinetica.analysis.batch_visualization import plot_batch_growth
+        return plot_batch_growth(self, batch_number=batch_number, layout_kwargs=layout_kwargs)
+
+    def plot_metabolism(self, batch_number: int = 1, layout_kwargs: Optional[Dict] = None):
+        """Plot metabolite concentrations with their specific rates.
+
+        Parameters
+        ----------
+        batch_number : int, default=1
+            One-based batch identifier.
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Metabolism figure for the selected batch.
+        """
+        from animakinetica.analysis.batch_visualization import plot_batch_metabolism
+        return plot_batch_metabolism(self, batch_number=batch_number, layout_kwargs=layout_kwargs)
+
     def plot_volume_feed(self, batch_number: int = 1, layout_kwargs: Optional[Dict] = None):
-        """Plot working volume, dilution rates, and inlet rates.
+        """Plot culture volume and the liquid flows in and out.
 
         Parameters
         ----------
@@ -3218,83 +3294,46 @@ class SimulationData:
         Returns
         -------
         dict of str to plotly.graph_objects.Figure
-            Sixteen figures keyed by descriptive identifiers. The five profile
-            figures are stored separately as cell-density, glucose, glutamine,
-            lactate, and ammonia profiles.
+            Twenty figures keyed by descriptive identifiers: eleven for the
+            selected batch, four cumulative, and five campaign profiles
+            (cell density, glucose, glutamine, lactate, and ammonia).
         """
-        # Lazy imports to avoid circular dependencies
-        from animakinetica.analysis.batch_visualization import (
-            plot_batch_biomass_metabolites,
-            plot_batch_volume_feed
-        )
-        from animakinetica.analysis.gas_visualization import (
-            plot_batch_gas_transfer,
-            plot_simulation_cumulative_gas_use
-        )
-        from animakinetica.analysis.kinetic_visualization import (
-            plot_simulated_NFs,
-            plot_simulated_IFs,
-            plot_kinetic_rates,
-            plot_kinetics
-        )
-        from animakinetica.analysis.stoichiometric_visualization import (
-            plot_stoichiometric_yields,
-        )
-        from animakinetica.analysis.process_visualization import (
-            plot_simulation_cumulative_harvest,
-            plot_simulation_cumulative_medium_use,
-            plot_simulation_profiles
-        )
-        
-        print(f"\nGenerating all plots for {self.simulation_type}...\n")
-        
-        figures = {}
-        
-        # Batch-level state variable plots (3 figures)
-        print(f"[1/16] Plotting batch {individual_batch}: Biomass & Metabolites...")
-        figures['batch_biomass_metabolites'] = plot_batch_biomass_metabolites(self, individual_batch)
-        
-        print(f"[2/16] Plotting batch {individual_batch}: Volume & Feed...")
-        figures['batch_volume_feed'] = plot_batch_volume_feed(self, individual_batch)
-        
-        print(f"[3/16] Plotting batch {individual_batch}: Gas Transfer...")
-        figures['batch_gas_transfer'] = plot_batch_gas_transfer(self, individual_batch)
-        
-        # Kinetic plots (4 figures)
-        print(f"[4/16] Plotting batch {individual_batch}: Nutrient Factors...")
-        figures['batch_nutrient_factors'] = plot_simulated_NFs(self, individual_batch)
-        
-        print(f"[5/16] Plotting batch {individual_batch}: Inhibition Factors...")
-        figures['batch_inhibition_factors'] = plot_simulated_IFs(self, individual_batch)
-        
-        print(f"[6/16] Plotting batch {individual_batch}: Kinetic Rates...")
-        figures['batch_kinetic_rates'] = plot_kinetic_rates(self, individual_batch)
-        
-        print(f"[7/16] Plotting batch {individual_batch}: Complete Kinetics Overview...")
-        figures['batch_kinetics'] = plot_kinetics(self, individual_batch)
-        
-        # Stoichiometric plot (1 figure)
-        print(f"[8/16] Plotting batch {individual_batch}: Stoichiometric Yields...")
-        figures['batch_stoichiometric_yields'] = plot_stoichiometric_yields(self, individual_batch)
+        batch_plots = {
+            'batch_biomass_metabolites': self.plot_biomass_metabolites,
+            'batch_growth': self.plot_growth,
+            'batch_metabolism': self.plot_metabolism,
+            'batch_volume_feed': self.plot_volume_feed,
+            'batch_gas_transfer': self.plot_gas_transfer,
+            'batch_pH_control': self.plot_pH_control,
+            'batch_nutrient_factors': self.plot_nutrient_factors,
+            'batch_inhibition_factors': self.plot_inhibition_factors,
+            'batch_kinetic_rates': self.plot_kinetic_rates,
+            'batch_kinetics': self.plot_kinetics,
+            'batch_stoichiometric_yields': self.plot_stoichiometric_yields,
+        }
+        campaign_plots = {
+            'cumulative_harvest': self.plot_cumulative_harvest,
+            'cumulative_medium': self.plot_cumulative_medium_use,
+            'cumulative_base': self.plot_cumulative_base_use,
+            'cumulative_gas': self.plot_cumulative_gas_use,
+        }
+        profile_keys = {
+            'Cell density': 'profile_cell_density',
+            'Glucose': 'profile_glucose',
+            'Glutamine': 'profile_glutamine',
+            'Lactate': 'profile_lactate',
+            'Ammonia': 'profile_ammonia',
+        }
 
-        # Simulation-level cumulative plots (3 figures)
-        print(f"[9/16] Plotting cumulative harvest...")
-        figures['cumulative_harvest'] = plot_simulation_cumulative_harvest(self, max_batches=max_batches_to_plot)
-        
-        print(f"[10/16] Plotting cumulative medium use...")
-        figures['cumulative_medium'] = plot_simulation_cumulative_medium_use(self, max_batches=max_batches_to_plot)
-        
-        print(f"[11/16] Plotting cumulative gas use...")
-        figures['cumulative_gas'] = plot_simulation_cumulative_gas_use(self, max_batches=max_batches_to_plot)
-        
-        # Profile plots (5 figures)
-        print(f"[12-16/16] Plotting simulation profiles...")
-        profile_figs = plot_simulation_profiles(self, max_batches=max_batches_to_plot)
-        figures['profile_cell_density'] = profile_figs[0]
-        figures['profile_glucose'] = profile_figs[1]
-        figures['profile_glutamine'] = profile_figs[2]
-        figures['profile_lactate'] = profile_figs[3]
-        figures['profile_ammonia'] = profile_figs[4]
-        
-        print(f"\n✓ All {len(figures)} plots generated successfully!\n")
+        print(f"\nGenerating all plots for {self.simulation_type}...")
+        figures = {key: plot(individual_batch) for key, plot in batch_plots.items()}
+        figures.update(
+            {key: plot(max_batches=max_batches_to_plot) for key, plot in campaign_plots.items()}
+        )
+        for fig in self.plot_profiles(max_batches=max_batches_to_plot):
+            key = profile_keys.get(fig.layout.meta)
+            if key is not None:
+                figures[key] = fig
+
+        print(f"✓ All {len(figures)} plots generated successfully!\n")
         return figures

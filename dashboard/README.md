@@ -18,29 +18,31 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
   report sheets. Controller/kinetic panels degrade gracefully with
   informative placeholders.
 - **Graceful degradation**: pages check capability flags, so
-  performance-mode pickles (no detailed traces) and Excel exports render
+  pickles without detailed traces and Excel exports render
   placeholders instead of crashing.
 
 ### Pages
 
-The app is organized into three top-level tabs that separate single-batch
+The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 (intra-batch) views from cumulative, process-level (multi-batch) views.
 
 | Tab | Sub-tab | Pickle backend | Excel backend |
 |---|---|---|---|
 | Overview | — | KPI cards, summary statistics table | KPI cards (label→key mapped), summary table |
-| Single Batch | Biomass & Metabolites | Biomass/metabolites figure | State-trajectory facets (Plotly Express) |
-| | Volume and Feed | Volume/feed figure | Placeholder (traces not in export) |
-| | Gas | Gas transfer figure | Placeholder (traces not in export) |
-| | pH | pH control figure | Placeholder (traces not in export) |
-| | Kinetics | Rates, NF/IF factors | Placeholder (traces not in export) |
-| | Stoichiometry | Stoichiometric yields figure | Placeholder (traces not in export) |
-| Full Cultivation | Cultivation Summary | Cultivation summary table | Cultivation summary table |
+| Single Batch | Cells and growth | Cell density, growth rate, nutrient and inhibition factors | Cell density |
+| | Nutrients and metabolites | Concentrations with specific uptake, production, and gas-exchange rates | Concentrations |
+| | Volume and flows | Volume, inflows, and continuous outflows | Volume |
+| | Oxygen and mixing | Dissolved O₂, stirring, power, gas supply | Placeholder (traces not in export) |
+| | CO₂, pH and osmolality | pH, CO₂, dissolved carbon, osmolality, base/acid | Placeholder (traces not in export) |
+| | Stoichiometry | Yields, as a table when constant | Placeholder (traces not in export) |
+| Full Cultivation | Batch comparison | Bars per batch and summary table | Bars per batch and summary table |
+| | Profiles | Campaign profiles with a variable picker | Placeholder (figure needs pickle) |
 | | Harvest | Cumulative harvest figure | Placeholder (figure needs pickle) |
-| | Medium use | Cumulative medium-use figure | Placeholder (figure needs pickle) |
-| | Base use | Cumulative base-use figure | Placeholder (figure needs pickle) |
-| | Gas use | Cumulative gas-use figure | Placeholder (figure needs pickle) |
-| | CHON Closure | Interactive CHON closure computation | Raw closure report sheets |
+| | Resource use | Cumulative medium, base, and gas use | Placeholder (figure needs pickle) |
+| | CHON closure | Interactive CHON closure computation | Raw closure report sheets |
+
+Shaded backgrounds in the Single Batch figures mark the cultivation phases.
+Dotted lines in the Full Cultivation figures mark batch ends.
 
 ## Setup
 
@@ -69,8 +71,8 @@ streamlit run dashboard/app.py
 ## Notes
 
 - Detailed controller/kinetic traces require a simulation run with
-  `performance_mode=False`; performance-mode pickles show placeholders on
-  the Single Batch → Gas, pH, Kinetics, and Stoichiometry sub-tabs and the
-  CHON Closure sub-tab.
+  `store_batches=True` (the default); pickles without them show placeholders on
+  the Oxygen and mixing, CO₂, pH and osmolality, Stoichiometry, and CHON
+  closure sub-tabs, and leave out the rate and factor panels elsewhere.
 - CHON closure additionally requires the parameter set on the loaded data
   (`include_parameters=True` during export, the default).

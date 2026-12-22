@@ -831,7 +831,10 @@ class CellCultureSimulation:
             # Get termination reason from event function name
             if triggered_event_idx is not None and triggered_event_idx < len(event_functions):
                 event_func = event_functions[triggered_event_idx]
-                event_name = event_func.__name__ if hasattr(event_func, '__name__') else str(event_func)
+                # Callable event objects have no __name__; they carry a label.
+                event_name = getattr(event_func, '__name__', None) or getattr(
+                    event_func, 'label', type(event_func).__name__
+                )
                 # Convert event function name to readable message
                 termination_reason = event_name.replace('_', ' ').replace('event', '').strip().capitalize()
         else:

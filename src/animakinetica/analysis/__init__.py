@@ -29,6 +29,8 @@ from animakinetica.analysis.kinetic_visualization import (
 # Batch-level visualization (state variables: biomass, metabolites, volume, feed)
 from animakinetica.analysis.batch_visualization import (
     plot_batch_biomass_metabolites,
+    plot_batch_growth,
+    plot_batch_metabolism,
     plot_batch_volume_feed,
     plot_batch_pH_control,
 )
@@ -68,6 +70,8 @@ __all__ = [
     
     # Batch visualization
     'plot_batch_biomass_metabolites',
+    'plot_batch_growth',
+    'plot_batch_metabolism',
     'plot_batch_volume_feed',
     'plot_batch_pH_control',
     

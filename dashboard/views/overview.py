@@ -9,10 +9,10 @@ from sources.base import DashboardModel
 # Primary KPI cards shown at the top of the Overview tab.
 # (key, display label, unit)
 KPI_KEYS = [
-    ("STY_kg_m3_day", "STY", "kg/m³/day"),
-    ("feed_conversion_efficiency_kg_kg", "FCE", "kg Glc+Gln+AA/kg DCM"),
-    ("protein_conversion_efficiency_kg_kg", "PCE", "kg Gln+AA/kg protein"),
-    ("medium_conversion_efficiency_m3_kg", "MCE", "m³/kg DCM"),
+    ("STY_kg_m3_day", "Space-time yield", "kg/m³/day"),
+    ("feed_conversion_efficiency_kg_kg", "Feed use", "kg Glc+Gln+AA/kg DCM"),
+    ("protein_conversion_efficiency_kg_kg", "Protein use", "kg Gln+AA/kg protein"),
+    ("medium_conversion_efficiency_m3_kg", "Medium use", "m³/kg DCM"),
 ]
 
 # Secondary KPI cards shown below the primary row.
@@ -40,10 +40,28 @@ def _render_kpi_row(
     cols = st.columns(n_cols or len(keys))
     for col, (key, label, unit) in zip(cols, keys):
         col.metric(
-            label,
+            f"{label} ({unit})" if unit else label,
             _format_value(stats.get(key)),
-            help=f"{key} [{unit}]" if unit else key,
+            help=key,
         )
+
+
+def _render_batch_overview(model: DashboardModel) -> None:
+    """List phases, end state, and termination reason per batch."""
+    if not model.batches:
+        return
+    rows = []
+    for batch in model.batches:
+        rows.append({
+            "Batch": batch.batch_number,
+            "Phases": batch.phases or "Not recorded",
+            "Duration (h)": round(batch.t_end, 1),
+            "Final cell density (10⁶ cells/mL)": round(batch.Xv_final, 2),
+            "Final volume (L)": round(batch.V_final, 1),
+            "Ended by": batch.termination_reason,
+        })
+    st.markdown("##### Batches")
+    st.dataframe(rows, width='stretch', hide_index=True)
 
 
 def render(model: DashboardModel) -> None:
@@ -80,7 +98,9 @@ def render(model: DashboardModel) -> None:
         n_cols=len(SECONDARY_KPI_KEYS),
     )
 
-    st.markdown("#### Summary statistics")
+    _render_batch_overview(model)
+
+    st.markdown("##### Summary statistics")
     data = model.simulation_data
     if data is not None:
         st.dataframe(data.get_summary_stats_df(), width='stretch', hide_index=True)

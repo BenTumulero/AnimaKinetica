@@ -73,9 +73,10 @@ class PickleSource:
                 BatchView(
                     batch_number=batch.batch_number,
                     t_end=batch.t_end,
-                    Xv_final=batch.Xv_final,
+                    Xv_final=batch.Xv_final / 1e9,  # cells/L to 10^6 cells/mL
                     V_final=batch.V_final,
                     termination_reason=batch.termination_reason,
+                    phases=self._describe_phases(batch),
                     t_points=batch.t_points,
                     y_points=batch.y_points,
                     has_controller_traces=self._has_traces(batch, "N_list", "kLa_list"),
@@ -122,9 +123,17 @@ class PickleSource:
         )
 
     @staticmethod
+    def _describe_phases(batch) -> str:
+        """Return the phase sequence as text; empty for older results."""
+        return ", ".join(
+            f"{name.replace('_', ' ').capitalize()} {start:.0f}–{end:.0f} h"
+            for name, start, end in getattr(batch, "phases", None) or []
+        )
+
+    @staticmethod
     def _has_traces(batch, *field_names: str) -> bool:
         for name in field_names:
             arr = getattr(batch, name, None)
-            if arr is not None and np.size(arr) > 0:
+            if arr is not None and np.size(arr) > 0 and np.any(arr):
                 return True
         return False
