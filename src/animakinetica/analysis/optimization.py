@@ -352,6 +352,7 @@ class OptimizationManager:
                           maxiter: Optional[int] = None,
                           popsize: Optional[int] = None,
                           tol: Optional[float] = None,
+                          polish: bool = True,
                           ):
         """Optimize configured parameters with differential evolution.
 
@@ -421,6 +422,11 @@ class OptimizationManager:
         tol : float, optional
             Relative convergence tolerance. Defaults to 0.1 with
             ``performance_mode=True`` and 0.01 otherwise.
+        polish : bool, default True
+            Refine the best candidate with a local gradient-based search after
+            differential evolution. SciPy keeps the refined point only if it is
+            better. The refinement uses parallel workers poorly, so ``False``
+            can save much of the run time in exploratory runs.
 
         Returns
         -------
@@ -625,7 +631,7 @@ class OptimizationManager:
             'popsize': int(popsize),
             'tol': tol,
             'mutation': [0.5, 1.5],
-            'polish': True,
+            'polish': polish,
             'evaluate_baseline': evaluate_baseline,
             'seed_baseline': seed_baseline,
             'baseline_objective_value': self.baseline_objective_value,
@@ -639,7 +645,7 @@ class OptimizationManager:
             popsize=popsize,
             seed=seed,
             disp=verbose,
-            polish=True,
+            polish=polish,
             mutation=(0.5, 1.5),
             tol=tol,
             workers=effective_workers,

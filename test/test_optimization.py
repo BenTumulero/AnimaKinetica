@@ -33,7 +33,10 @@ def captured_budget(monkeypatch):
         manager = OptimizationManager(simulation=sim, opt_config_file="BSF_optimization")
         with pytest.raises(SearchStopped):
             manager.optimize_parameters(verbose=False, evaluate_baseline=False, **budget)
+        assert manager.optimization_metadata["polish"] == captured["polish"]
         return captured["maxiter"], captured["popsize"], captured["tol"]
+
+    run.captured = captured
 
     return run
 
@@ -51,6 +54,13 @@ def test_default_budget_follows_performance_mode(
 def test_explicit_budget_overrides_defaults(baseline, captured_budget):
     assert captured_budget(baseline, maxiter=2, popsize=4, tol=0.5) == (2, 4, 0.5)
     assert captured_budget(baseline, maxiter=2) == (2, 5, 0.01)
+
+
+def test_polish_is_on_by_default_and_optional(baseline, captured_budget):
+    captured_budget(baseline)
+    assert captured_budget.captured["polish"] is True
+    captured_budget(baseline, polish=False)
+    assert captured_budget.captured["polish"] is False
 
 
 def test_summary_only_run_matches_stored_run(baseline):
