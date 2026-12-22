@@ -880,6 +880,23 @@ class ReactorParameters:
     F_L_max: Parameter = field(init=False)
     D_max: Parameter = field(init=False)
 
+    # Reactor type: "stirred_tank" (default), "shake_flask" or "rocking_bag"
+    type: Optional[Parameter] = None
+    # Rocking bag
+    angle_min: Optional[Parameter] = None  # degrees
+    angle_max: Optional[Parameter] = None  # degrees
+    kla_volume_min: Optional[Parameter] = None  # fitted range of the kLa correlation (L)
+    kla_volume_max: Optional[Parameter] = None
+    # Shake flask (D_reactor is the flask diameter, N_max the shaking frequency)
+    shaking_diameter: Optional[Parameter] = None  # cm
+    closure_transfer_coefficient: Optional[Parameter] = None  # mol/s
+    medium_osmolality: Optional[Parameter] = None  # osmol/kg
+
+    @property
+    def reactor_type(self) -> str:
+        """Configured reactor type as a plain string."""
+        return "stirred_tank" if self.type is None else str(self.type.value)
+
 
     def __post_init__(self):
         # Calculate H+ concentration setpoint from pH setpoint
@@ -1116,6 +1133,17 @@ class GasTransferConstants:
     H_CO2: Parameter
     D_L_O2: Parameter
     D_L_CO2: Parameter
+    # Limits O2 and CO2 transfer to what the gas flow carries; 0 switches it off.
+    gas_balance: Optional[Parameter] = None
+    # Gas composition in the balance: "well_mixed" or "plug_flow" (stirred tank only).
+    gas_phase: Optional[Parameter] = None
+    # kLa correlation constants; see models.mass_transfer.
+    kla_coefficient: Optional[Parameter] = None
+    kla_power_exponent: Optional[Parameter] = None
+    kla_velocity_exponent: Optional[Parameter] = None
+    kla_rate_exponent: Optional[Parameter] = None
+    kla_angle_exponent: Optional[Parameter] = None
+    kla_volume_exponent: Optional[Parameter] = None
 
 _POSITIVE_PARAMETERS = """
     cell_properties.td cell_properties.wet_cell_mass cell_properties.dry_mass_fraction
@@ -1131,6 +1159,10 @@ _POSITIVE_PARAMETERS = """
     initial_conditions.X_inoc
     process_schedule.yearly_uptime process_schedule.max_culture_age
     gas_transfer.H_O2 gas_transfer.H_CO2 gas_transfer.D_L_O2 gas_transfer.D_L_CO2
+    gas_transfer.kla_coefficient gas_transfer.kla_power_exponent
+    gas_transfer.kla_velocity_exponent gas_transfer.kla_rate_exponent
+    gas_transfer.kla_angle_exponent reactor.angle_max reactor.shaking_diameter
+    reactor.closure_transfer_coefficient reactor.medium_osmolality
 """
 
 _NON_NEGATIVE_PARAMETERS = """
@@ -1168,6 +1200,7 @@ _ORDERED_PARAMETERS = (
     ("reactor.Fg_min", "reactor.Fg_max", False),
     ("reactor.y_O2_min", "reactor.y_O2_max", False),
     ("reactor.y_CO2_min", "reactor.y_CO2_max", False),
+    ("reactor.angle_min", "reactor.angle_max", False),
 )
 
 
@@ -1525,6 +1558,11 @@ class SimulationParameters:
                         f"{low} ({values[low]:g}) must be {relation} "
                         f"{high} ({values[high]:g})"
                     )
+
+        reactor_types = ("stirred_tank", "shake_flask", "rocking_bag")
+        if self.reactor is not None and self.reactor.reactor_type not in reactor_types:
+            problems.append(f"reactor.type must be one of {', '.join(reactor_types)}, "
+                            f"got {self.reactor.reactor_type}")
 
         for buffer in self.acid_base_properties.buffers or []:
             for name in ('C_init', 'C_feed'):
@@ -2148,4 +2186,4 @@ if __name__ == "__main__":
     # Example of parameter access
     print(f"\nExample access: mu_max = {params.kinetics.mu_max}")
     print(f"Example access: X_inoc = {params.initial_conditions.X_inoc}")
-    
+    

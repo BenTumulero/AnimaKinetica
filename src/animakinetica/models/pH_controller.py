@@ -153,7 +153,7 @@ class pHControllerModel():
         hydrodynamics as oxygen transfer as the DO cascade moves agitation and
         sparging. The diffusivity ratio is cached in ``_kLCO2a_over_klO2a``.
         """
-        self.kLCO2a_current = self.gas_controller.klO2a_current * self._kLCO2a_over_klO2a # Current CO2 volumetric mass transfer coefficient (h-1)
+        self.kLCO2a_current = self.gas_controller.co2_transfer_coefficient(self._kLCO2a_over_klO2a)  # 1/h
 
     def _update_saturation_concentrations(self):
         """Update CO2 saturation concentrations at the gas-fraction limits.
@@ -589,6 +589,11 @@ class pHControllerModel():
         D_base = 0.0
         D_acid = 0.0
 
+        # With a gas balance, O2 and CO2 share one gas stream.
+        y_CO2_max = self.y_CO2_max
+        if self.gas_controller.gas_balance:
+            y_CO2_max = max(min(y_CO2_max, 1.0 - self.gas_controller.y_O2_current), self.y_CO2_min)
+
         # Handle NaN or inf values (can occur with numerical issues but should not stop simulation)
         if np.isnan(y_CO2_required) or np.isinf(y_CO2_required):
             # Keep the previous operating point, including the previous
@@ -596,9 +601,9 @@ class pHControllerModel():
             D_base = self.D_base
             D_acid = self.D_acid
         # 1.
-        elif y_CO2_required > self.y_CO2_max:
-            self.y_CO2_current = self.y_CO2_max
-            self.C_CO2_sat_current = self.C_CO2_sat_max  # Saturation concentration of CO2 (mmol/L)
+        elif y_CO2_required > y_CO2_max:
+            self.y_CO2_current = y_CO2_max
+            self.C_CO2_sat_current = self.H_CO2 * self.gas_controller.P_avg * y_CO2_max  # Saturation concentration of CO2 (mmol/L)
             self.CTR_current = self.kLCO2a_current * (self.C_CO2_sat_current - self.C_H2CO3)  # Current CO2 transfer rate (mmol/L/h)
             # Check if alkalinization persists after max CO2 enrichment.
             # residual < 0 means more CO2 is evolved than necessary as dissolved CO2 cannot be equilibrated with y_CO2. H+ removed --> pH will rise above setpoint. Acid needs to be added to counteract.

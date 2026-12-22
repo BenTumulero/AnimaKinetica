@@ -226,13 +226,48 @@ The toxicity step strategy only moves to higher steps during a phase. This ratch
 
 ### Gas transfer and pH control
 
-The implemented gas controller is `GasController.CASCADE_N_FG_XO2`. It calculates the oxygen-transfer rate needed for the dissolved-oxygen setpoint, then applies the cascade:
+The oxygen controller calculates the oxygen-transfer rate needed for the dissolved-oxygen setpoint and raises one actuator after another until it is met. Actuators that are not in the cascade stay at their minimum. If demand exceeds the maximum, dissolved oxygen is allowed to fall.
 
-1. increase agitation speed `N`;
-2. increase gas flow `Fg`;
-3. enrich the inlet oxygen fraction `y_O2`.
+| `GasController` | Order | Reactor types |
+| --- | --- | --- |
+| `CASCADE_N_FG_XO2` (default) | stirring, gas flow, O2 fraction | stirred tank |
+| `CASCADE_N_FG` | stirring, gas flow | stirred tank |
+| `CASCADE_FG_N_XO2` | gas flow, stirring, O2 fraction | stirred tank |
+| `CASCADE_XO2_N_FG` | O2 fraction, stirring, gas flow | stirred tank |
+| `CASCADE_FG_XO2`, `CASCADE_XO2_FG` | fixed stirring | stirred tank |
+| `CASCADE_ROCK_ANGLE_XO2` (default) | rocking rate, angle, O2 fraction | rocking bag |
+| `FIXED` | nothing controlled | all; the only choice for a shake flask |
 
-The controller uses the non-coalescing-medium van 't Riet correlation to estimate $k_La$. If maximum oxygen transfer is insufficient, all gas-control actuators are capped and the dissolved-oxygen state is allowed to decrease. `GasController.CASCADE_N_FG` is reserved but not implemented.
+#### Reactor types
+
+`reactor.type` is `stirred_tank` (default), `shake_flask` or `rocking_bag`. Load a file from `parameter_sets/reactors` after `base_parameters`:
+
+```python
+params = SimulationParameters.load_parameters([
+    "base_parameters", "stoichiometry/anab_GFI", "stoichiometry/cata_GFI",
+    "cell_properties/cell_GFI", "reactors/shake_flask",
+])
+sim = CellCultureSimulation(parameters=params)
+```
+
+| File | `kLa` model | Valid for |
+| --- | --- | --- |
+| (stirred tank) | van 't Riet; constants can be set with `gas_transfer.kla_coefficient`, `kla_power_exponent`, `kla_velocity_exponent` | see the note below |
+| `shake_flask` | Meier et al. (2016), with the closure in series | batch and fed-batch, below 450 rpm |
+| `rocking_bag_10L` | power law ([Frontiers 2025](https://doi.org/10.3389/fbioe.2025.1688774)) | 3 to 5 L, 17 to 31 rpm, 4 to 10 degrees |
+| `rocking_bag_50L` | power law (same source) | 15 to 25 L, same rates and angles |
+
+Check before relying on results:
+
+- The units of the Meier correlation were inferred from a secondary source. Verify them against the original paper.
+- The rocking-bag headspace gas flow, the flask diameter, osmolality and pH tolerance are assumptions in the YAML files.
+- The default stirred-tank settings lie below the power input and gas velocity of the data behind the van 't Riet correlation.
+
+#### Gas balance
+
+The gas phase is treated as well mixed, so O2 and CO2 transfer are limited by what the gas flow can carry, and the CO2 fraction is at most `1 - y_O2`. This applies to all reactor types. Setting `gas_transfer.gas_balance` to 0 uses the assumption that the gas keeps its inlet composition; a shake flask always uses the balance.
+
+`gas_transfer.gas_phase` selects the gas composition used in the balance. With `well_mixed` (default) the gas has its outlet composition everywhere. With `plug_flow` (stirred tank only) the mole fraction in the bubbles changes with height, which transfers more when the gas flow is limiting: `kla_eff = s * (1 - exp(-kla / s))`, where `s` is the capacity of the gas flow. Both assume a well-mixed liquid and a kLa and pressure that do not vary with height.
 
 `pHControllerModel` regulates pH algebraically through gas-phase CO2, base addition, and acid addition within configured limits. Carbonate species are equilibrated algebraically; optional monoprotic non-carbonate buffers, such as phosphate or HEPES, are configured in `acid_base_properties.buffers` and tracked as additional ODE states.
 
@@ -615,7 +650,7 @@ The notebooks in `test/` exercise stoichiometry, buffer behavior, each operating
 
 ## Limitations
 
-- The implemented gas controller is the STR `CASCADE_N_FG_XO2` cascade. `CASCADE_N_FG` is not implemented.
+- Bubble columns and airlifts are not implemented. All reactors are assumed to be well mixed.
 - The non-carbonate buffer model supports monoprotic equilibria. Model multiprotic buffers as separate relevant equilibria if appropriate.
 - Temperature effects and cell-death mechanisms beyond configured viability events are not represented by the current kinetic framework.
 - Schema validation infrastructure exists, but detailed schema validation is not currently invoked by parameter loading.

@@ -54,7 +54,9 @@ def _ode_system(mode):
     # caps the base rate saturates at D_base_max for almost every state, and a
     # saturated actuator hides the very coupling under test: the commanded rate
     # is then the cap regardless of what the solver did on the previous call.
+    # The total inlet cap (D_max) would limit the addition in the same way.
     params = params.create_modified_parameter_object({
+        "reactor.F_L_max_specific": 1.0,
         "acid_base_properties.D_base_max": 1.0,
         "acid_base_properties.D_acid_max": 1.0,
     })

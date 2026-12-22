@@ -351,3 +351,17 @@ gas_transfer:
     value: 2.0e-5
     unit: "cm²/s"
     # Estimate of diffusivity of CO2 in isotonic brine at 37°C (cm²/s)
+  gas_phase:
+    name: "Gas Phase Model"
+    value: "well_mixed"
+    unit: "-"
+    # well_mixed: the gas has its outlet composition at every height.
+    # plug_flow: the mole fraction in the rising bubbles changes with height
+    # (stirred tank only). Liquid well mixed, kLa and pressure constant in both.
+    # Ignored when gas_balance is 0.
+  gas_balance:
+    name: "Gas Balance"
+    value: 1
+    unit: "-"
+    # 1: the gas phase is well mixed, so O2 and CO2 transfer are limited by what the
+    # gas flow carries. 0: the gas keeps its inlet composition (earlier behaviour).

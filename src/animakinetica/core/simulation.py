@@ -38,7 +38,9 @@ from animakinetica.core.simulation_data import (
     )
 from animakinetica.models.events import *
 from animakinetica.models.feed_strategies import FeedStrategy, create_feed_model
-from animakinetica.models.gas_controllers import GasController, create_gas_controller_model
+from animakinetica.models.gas_controllers import (
+    GasController, create_gas_controller_model, default_gas_controller,
+)
 from animakinetica.models.kinetics import Kinetics, create_kinetic_model
 from animakinetica.models.odesystems import create_ode_systems, OperatingMode, BatchODESystem, FedBatchODESystem, PerfusionODESystem, ChemostatODESystem
 from animakinetica.models.perfusion_strategies import PerfusionStrategy, create_perfusion_strategy
@@ -150,7 +152,7 @@ class CellCultureSimulation:
     def __init__(self, 
                  parameters: SimulationParameters,
                  kinetics: Kinetics = Kinetics.STOICHIOMETRIC,
-                 gas_controller: GasController = GasController.CASCADE_N_FG_XO2,
+                 gas_controller: Optional[GasController] = None,
                  operating_mode: OperatingMode = OperatingMode.BATCH,
                  feed_strategy: FeedStrategy = None,
                  perfusion_strategy: Optional[PerfusionStrategy] = None,
@@ -169,8 +171,10 @@ class CellCultureSimulation:
         kinetics : Kinetics, default=Kinetics.STOICHIOMETRIC
             Kinetic-model family. ``Kinetics.EXCESS`` forces
             :attr:`StoichiometryMode.EXCESS_COUPLED`.
-        gas_controller : GasController, default=GasController.CASCADE_N_FG_XO2
-            Dissolved-oxygen gas-control strategy.
+        gas_controller : GasController, optional
+            Dissolved-oxygen gas-control strategy. Defaults to the one for
+            ``reactor.type``: the N, Fg, O2 cascade for stirred tanks, the
+            rocking cascade for rocking bags, none for shake flasks.
         operating_mode : OperatingMode, default=OperatingMode.BATCH
             Bioreactor operating mode used to construct ODE phases.
         feed_strategy : FeedStrategy, optional
@@ -243,6 +247,13 @@ class CellCultureSimulation:
             self.stoichiometric_model,
             **kwargs,
         )
+        if (self.parameters.reactor.reactor_type == "shake_flask"
+                and operating_mode not in (OperatingMode.BATCH, OperatingMode.FEDBATCH,
+                                           OperatingMode.BATCH_WITH_STARTUP_FEDBATCH)):
+            raise ValueError(f"A shake flask cannot run in {operating_mode} mode; "
+                             "use batch or fed-batch.")
+        if gas_controller is None:
+            gas_controller = default_gas_controller(self.parameters)
         self.gas_controller = gas_controller
         self.gas_control_model = create_gas_controller_model(self.gas_controller, self.parameters)
         self.feed_strategy = feed_strategy

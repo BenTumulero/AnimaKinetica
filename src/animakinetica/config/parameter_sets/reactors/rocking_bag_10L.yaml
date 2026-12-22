@@ -1,0 +1,94 @@
+# Load after base_parameters and before the operating-mode file:
+# SimulationParameters.load_parameters(["base_parameters", ..., "reactors/rocking_bag_10L"])
+# kLa [1/h] = 0.00977 rate^2.41 angle^0.67 V^-1.39, fitted for 3 to 5 L, 17 to 31 rpm,
+# 4 to 10 degrees (doi:10.3389/fbioe.2025.1688774). N is the rocking rate.
+# Headspace gas flow, pressure and tray size are assumptions; set your own.
+metadata:
+  name: "rocking_bag_10L"
+  description: "10L rocking bag, filled between 30 and 50 percent."
+  version: "1.0.0"
+  created: "2026-12-22"
+
+reactor:
+  type:
+    name: "type"
+    value: "rocking_bag"
+    unit: "-"
+  V_reactor:
+    name: "V_reactor"
+    value: 10
+    unit: "L"
+  D_reactor:
+    name: "D_reactor"
+    value: 0.239
+    unit: "m"
+  d_impeller:
+    name: "d_impeller"
+    value: 0.01
+    unit: "m"
+  P_operating:
+    name: "P_operating"
+    value: 1.0
+    unit: "atm"
+  max_fill_fraction:
+    name: "max_fill_fraction"
+    value: 0.5
+    unit: "-"
+  batch_init_fraction:
+    name: "batch_init_fraction"
+    value: 0.6
+    unit: "-"
+  N_min:
+    name: "N_min"
+    value: 17
+    unit: "rpm"
+  N_max:
+    name: "N_max"
+    value: 31
+    unit: "rpm"
+  angle_min:
+    name: "angle_min"
+    value: 4
+    unit: "deg"
+  angle_max:
+    name: "angle_max"
+    value: 10
+    unit: "deg"
+  Fg_min:
+    name: "Fg_min"
+    value: 6.0
+    unit: "L/L/h"
+  Fg_max:
+    name: "Fg_max"
+    value: 6.0
+    unit: "L/L/h"
+  kla_volume_min:
+    name: "kla_volume_min"
+    value: 3
+    unit: "L"
+  kla_volume_max:
+    name: "kla_volume_max"
+    value: 5
+    unit: "L"
+
+gas_transfer:
+  gas_balance:
+    name: "gas_balance"
+    value: 1
+    unit: "-"
+  kla_coefficient:
+    name: "kla_coefficient"
+    value: 0.00977
+    unit: "-"
+  kla_rate_exponent:
+    name: "kla_rate_exponent"
+    value: 2.41
+    unit: "-"
+  kla_angle_exponent:
+    name: "kla_angle_exponent"
+    value: 0.67
+    unit: "-"
+  kla_volume_exponent:
+    name: "kla_volume_exponent"
+    value: 1.39
+    unit: "-"

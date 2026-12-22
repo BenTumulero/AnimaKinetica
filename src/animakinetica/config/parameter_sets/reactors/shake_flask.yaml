@@ -1,0 +1,96 @@
+# Load after base_parameters and before the operating-mode file:
+# SimulationParameters.load_parameters(["base_parameters", ..., "reactors/shake_flask"])
+# closure_transfer_coefficient: cotton plug, 250 mL glass flask (doi:10.3389/fbioe.2021.725498).
+# kLa: Meier et al. (2016); check the units against the original paper.
+# Flask diameter, osmolality and pH tolerance are assumptions; set your own.
+metadata:
+  name: "shake_flask"
+  description: "250 mL Erlenmeyer flask with 50 mL culture in a CO2 incubator. Nothing is controlled."
+  version: "1.0.0"
+  created: "2026-12-22"
+
+reactor:
+  type:
+    name: "type"
+    value: "shake_flask"
+    unit: "-"
+  V_reactor:
+    name: "V_reactor"
+    value: 0.25
+    unit: "L"
+  D_reactor:
+    name: "D_reactor"
+    value: 0.085
+    unit: "m"
+  d_impeller:
+    name: "d_impeller"
+    value: 0.04
+    unit: "m"
+  P_operating:
+    name: "P_operating"
+    value: 1.0
+    unit: "atm"
+  max_fill_fraction:
+    name: "max_fill_fraction"
+    value: 0.2
+    unit: "-"
+  batch_init_fraction:
+    name: "batch_init_fraction"
+    value: 1.0
+    unit: "-"
+  N_min:
+    name: "N_min"
+    value: 140
+    unit: "rpm"
+  N_max:
+    name: "N_max"
+    value: 140
+    unit: "rpm"
+  shaking_diameter:
+    name: "shaking_diameter"
+    value: 5.0
+    unit: "cm"
+  medium_osmolality:
+    name: "medium_osmolality"
+    value: 0.3
+    unit: "osmol/kg"
+  closure_transfer_coefficient:
+    name: "closure_transfer_coefficient"
+    value: 0.81e-5
+    unit: "mol/s"
+  y_O2_min:
+    name: "y_O2_min"
+    value: 0.1995
+    unit: "-"
+  y_O2_max:
+    name: "y_O2_max"
+    value: 0.1995
+    unit: "-"
+  y_CO2_min:
+    name: "y_CO2_min"
+    value: 0.05
+    unit: "-"
+  y_CO2_max:
+    name: "y_CO2_max"
+    value: 0.05
+    unit: "-"
+  pH_tolerance:
+    name: "pH_tolerance"
+    value: 0.6
+    unit: "-"
+
+initial_conditions:
+  C_O2_init:
+    name: "C_O2_init"
+    value: 0.2
+    unit: "mmol/L"
+
+acid_base_properties:
+  D_base_max:
+    name: "D_base_max"
+    value: 0
+    unit: "1/h"
+  D_acid_max:
+    name: "D_acid_max"
+    value: 0
+    unit: "1/h"

@@ -64,7 +64,14 @@ def test_klCO2a_tracks_klO2a(klO2a):
     pH_model = pHControllerModel(params, gas_model)
 
     ratio = np.sqrt(pH_model.D_L_CO2 / pH_model.D_L_O2)
-    assert _quiescent_solve(pH_model, klO2a) == pytest.approx(klO2a * ratio, rel=1e-12)
+    liquid = klO2a * ratio
+    # In series with what the gas flow can carry (22.414 L/mol at 0 degC, 1 atm).
+    supply = gas_model.Fg_current * 1000 / (22.414 * pH_model.H_CO2 * gas_model.P_avg)
+    expected = liquid * supply / (liquid + supply)
+    assert _quiescent_solve(pH_model, klO2a) == pytest.approx(expected, rel=1e-12)
+
+    gas_model.gas_balance = False
+    assert _quiescent_solve(pH_model, klO2a) == pytest.approx(liquid, rel=1e-12)
 
 
 def test_klCO2a_is_not_frozen_at_constant_volume():

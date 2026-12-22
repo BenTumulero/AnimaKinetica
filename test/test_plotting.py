@@ -78,8 +78,9 @@ def test_termination_reason_is_readable(run):
 def test_volume_figure_excludes_final_emptying(run):
     batch = run[1].batches[0]
     fig = batch.plot_volume_feed()
-    # Volume is constant in perfusion, so permeate leaves as fast as feed enters.
-    assert _trace(fig, "Permeate")[-1] == pytest.approx(_trace(fig, "Medium feed")[-1], rel=1e-3)
+    # Volume is constant in perfusion, so permeate leaves as fast as liquid enters.
+    added = sum(_trace(fig, t.name)[-1] for t in fig.data if t.name in ("Medium feed", "Base", "Acid"))
+    assert _trace(fig, "Permeate")[-1] == pytest.approx(added, rel=1e-3)
     assert "Harvest or bleed" not in [t.name for t in fig.data]
 
 

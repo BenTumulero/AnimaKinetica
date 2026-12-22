@@ -23,20 +23,20 @@ PERFUSION = {"perfusion_strategy": PerfusionStrategy.CONSTANT}
 
 # mode: (strategies, operating-mode files, reference KPIs)
 # Reference KPIs are (STY_kg_m3_day, medium_conversion_efficiency_m3_kg,
-# feed_conversion_efficiency_kg_kg) for one batch. They record the behaviour of
-# v1.1.1, not experimental data. Update them only for an intended model change.
+# feed_conversion_efficiency_kg_kg) for one batch. They record the behaviour with
+# the gas balance (added after v1.1.1), not experimental data. Update them only for an intended model change.
 CASES = {
-    OperatingMode.BATCH: ({}, [], (0.385307, 0.641815, 4.18964)),
+    OperatingMode.BATCH: ({}, [], (0.383707, 0.641815, 4.18965)),
     OperatingMode.BATCH_WITH_STARTUP_FEDBATCH: (
-        FEED, ["fed_batch"], (0.276736, 0.54018, 3.39824)),
-    OperatingMode.FEDBATCH: (FEED, ["fed_batch"], (0.245457, 0.679193, 4.27277)),
+        FEED, ["fed_batch"], (0.269979, 0.539858, 3.39661)),
+    OperatingMode.FEDBATCH: (FEED, ["fed_batch"], (0.232189, 0.713061, 4.48635)),
     OperatingMode.CHEMOSTAT: (
-        FEED, ["fed_batch", "chemostat"], (0.543788, 0.796301, 4.38504)),
-    OperatingMode.PERFUSION: (PERFUSION, ["perfusion"], (0.425994, 1.06138, 5.84431)),
+        FEED, ["fed_batch", "chemostat"], (0.537697, 0.805021, 4.43283)),
+    OperatingMode.PERFUSION: (PERFUSION, ["perfusion"], (0.416898, 1.08351, 5.96509)),
     OperatingMode.CONCENTRATED_FEDBATCH: (
-        FEED | PERFUSION, ["fed_batch", "perfusion"], (0.788304, 0.808337, 4.52345)),
+        FEED | PERFUSION, ["fed_batch", "perfusion"], (0.766091, 0.860613, 4.80811)),
     OperatingMode.CONTINUOUS_PERFUSION: (
-        FEED | PERFUSION, ["fed_batch", "perfusion"], (1.55498, 0.803262, 4.39815)),
+        FEED | PERFUSION, ["fed_batch", "perfusion"], (1.474, 0.847305, 4.63922)),
 }
 
 
