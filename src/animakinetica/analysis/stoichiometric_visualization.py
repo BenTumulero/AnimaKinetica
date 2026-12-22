@@ -25,6 +25,7 @@ from animakinetica.analysis._plot_style import (
     add_panel,
     add_phases,
     finish,
+    has_trace,
     get_phases,
     panel_grid,
 )
@@ -38,6 +39,7 @@ __version__ = "1.0.0"
 
 __all__ = [
     "plot_stoichiometric_yields",
+    "plot_excess_kinetic_rates",
 ]
 
 
@@ -134,3 +136,80 @@ def plot_stoichiometric_yields(
         add_panel(fig, i, cols, batch.t_points, [(name, values, color)], unit)
     key = add_phases(fig, get_phases(source, batch))
     return finish(fig, title, key, layout_kwargs)
+
+
+# Compound, rate used by the model, and the empirical components behind it.
+_EXCESS_PANELS = (
+    ("Glucose", "q_Glc_list", "glucose", (
+        ("Growth (anabolic)", "q_Glc_ana_list", "control"),
+        ("Limited catabolism", "q_Glc_cat_lim_list", "batch_medium"),
+        ("Excess", "q_Glc_exc_list", "lactate"),
+    )),
+    ("Glutamine", "q_Gln_list", "glutamine", (
+        ("Excess", "q_Gln_exc_list", "lactate"),
+    )),
+    ("Lactate", "q_Lac_list", "combined", (
+        ("Limited", "q_Lac_lim_list", "batch_medium"),
+        ("Excess", "q_Lac_exc_list", "lactate"),
+    )),
+)
+
+
+def plot_excess_kinetic_rates(
+    source: Union['CellCultureSimulation', 'SimulationData', 'BatchData'],
+    batch_number: int = 1,
+    layout_kwargs: Optional[Dict] = None
+) -> go.Figure:
+    """Plot the empirical excess-kinetics rates beside the rates the model used.
+
+    The excess kinetic model fits growth, limited, and excess rates to
+    concentrations. It uses them to set the catabolic yield ratios; the
+    stoichiometry then decides the actual uptake rates. The components
+    therefore need not add up to the rate the model used.
+
+    Parameters
+    ----------
+    source : CellCultureSimulation, SimulationData, or BatchData
+        Simulation results to visualize.
+    batch_number : int, default=1
+        One-based batch identifier. Ignored for a ``BatchData`` source.
+    layout_kwargs : dict, optional
+        Keyword arguments that override the default Plotly layout.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Glucose, glutamine, and lactate panels in pmol/cell/h.
+
+    Raises
+    ------
+    ValueError
+        If the batch holds no excess-kinetics components, for example because
+        it was simulated with another kinetic model.
+    """
+    batch = get_batch_data(source, batch_number)
+    names = [field for *_, parts in _EXCESS_PANELS for _, field, _ in parts]
+    if batch is None or not any(has_trace(getattr(batch, n, None)) for n in names):
+        raise ValueError(
+            "No excess-kinetics rates recorded. They need Kinetics.EXCESS and "
+            "store_batches=True."
+        )
+
+    cols = 3
+    fig = panel_grid([title for title, *_ in _EXCESS_PANELS], cols)
+    for index, (_, total, color, parts) in enumerate(_EXCESS_PANELS):
+        series = [("Used by the model", getattr(batch, total), COLORS[color])]
+        series += [(label, getattr(batch, field), COLORS[part], {"dash": "dash"})
+                   for label, field, part in parts]
+        # Stored in mmol/cell/h; 1 mmol is 1e9 pmol.
+        series = [(label, np.asarray(v, dtype=float) * 1e9, *rest)
+                  for label, v, *rest in series]
+        add_panel(fig, index, cols, batch.t_points, series, "pmol/cell/h",
+                  hide_zero=True)
+    key = add_phases(fig, get_phases(source, batch))
+    subtitle = "Dashed rates set the catabolic ratios and need not add up to the solid line"
+    return finish(
+        fig, f"Batch {batch.batch_number}: excess kinetics",
+        f"{subtitle}<br>{key}" if key else subtitle, layout_kwargs,
+    )
+

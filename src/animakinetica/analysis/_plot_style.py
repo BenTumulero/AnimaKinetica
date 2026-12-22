@@ -40,6 +40,7 @@ COLORS = {
     "harvest": "#b8400e",
     "permeate": "#7a8a00",
     "volume": INK,
+    "heat": "#b8400e",
     # Controller actions and other single-line panels
     "control": "#257de0",
 }
@@ -168,6 +169,7 @@ def add_panel(
     reference: Optional[Tuple[str, Optional[float]]] = None,
     fmt: str = ".3g",
     hide_zero: bool = False,
+    x_title: Optional[str] = None,
 ) -> None:
     """Draw line series in one panel, with a legend above that panel.
 
@@ -198,6 +200,8 @@ def add_panel(
     hide_zero : bool, default=False
         Leave out series that are zero throughout. The first series is kept
         when all of them are zero.
+    x_title : str, optional
+        Axis title for this panel, when the grid does not plot against time.
     """
     row, col = _position(index, cols)
     drawn = [s for s in series if s[1] is not None and np.size(s[1]) > 0]
@@ -231,6 +235,8 @@ def add_panel(
         high = max(float(np.nanmax(v)) for v in values)
         y_range = _axis_range(low, high, min_span, zero_floor)
     fig.update_yaxes(title_text=y_title, range=y_range, row=row, col=col)
+    if x_title is not None:
+        fig.update_xaxes(title_text=x_title, row=row, col=col)
 
     if show_legend:
         # Plotly cannot limit the width of a legend, so a long one is split
@@ -283,6 +289,22 @@ def add_phases(fig: go.Figure, phases: Sequence[Tuple[str, float, float]]) -> st
         else:
             key.append(f"{label} {start:.0f}–{end:.0f} h")
     return "   ".join(key)
+
+
+def add_range_visited(
+    fig: go.Figure, index: int, cols: int, low: float, high: float
+) -> None:
+    """Shade the range of one panel's x axis that a batch visited.
+
+    A value the batch held constant is drawn as a thick line.
+    """
+    row, col = _position(index, cols)
+    if high - low <= 1e-3 * abs(high):
+        fig.add_vline(x=high, line=dict(color=MUTED, width=4), opacity=0.3,
+                      layer="below", row=row, col=col)
+        return
+    fig.add_vrect(x0=low, x1=high, fillcolor=MUTED, opacity=0.13, line_width=0,
+                  layer="below", row=row, col=col)
 
 
 def add_batch_boundaries(fig: go.Figure, end_times: List[float]) -> None:

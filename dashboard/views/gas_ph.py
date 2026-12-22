@@ -9,10 +9,10 @@ from sources.base import DashboardModel
 
 
 def render_gas(model: DashboardModel, batch_number: int) -> None:
-    """Dissolved oxygen, stirring, and gas supply for one batch."""
+    """Dissolved oxygen, gas transfer, mixing, and heat for one batch."""
     if not model.capabilities.has_controller_traces:
         st.info(
-            "Stirring and gas-supply traces are not available. This "
+            "Gas-transfer, mixing, and heat traces are not available. This "
             "typically means that detailed traces were not stored, or that "
             "the data source is an Excel export.",
             icon="ℹ️",

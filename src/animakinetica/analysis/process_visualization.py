@@ -17,11 +17,15 @@ the corresponding detailed trace is unavailable, as can occur when
 Functions
 ---------
 plot_simulation_cumulative_harvest
-    Plot cumulative dry and wet harvested biomass and harvest volume.
+    Plot cumulative harvested and lost biomass with the outlet volumes.
 plot_simulation_cumulative_medium_use
     Plot cumulative batch medium, feed medium, base solution, and their sum.
 plot_simulation_cumulative_base_use
     Plot cumulative base-solution addition used for pH control.
+plot_simulation_cumulative_heat
+    Plot cumulative metabolic heat released over the batch sequence.
+plot_simulation_balances
+    Plot how much of each compound entered, left, and was consumed or produced.
 plot_simulation_profiles
     Plot available state and controller profiles for successive batches.
 
@@ -56,12 +60,14 @@ if TYPE_CHECKING:
     from animakinetica.core.simulation_data import SimulationData
 
 # Module metadata
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "plot_simulation_cumulative_harvest",
     "plot_simulation_cumulative_medium_use",
     "plot_simulation_cumulative_base_use",
+    "plot_simulation_cumulative_heat",
+    "plot_simulation_balances",
     "plot_simulation_profiles",
 ]
 
@@ -78,13 +84,13 @@ def plot_simulation_cumulative_harvest(
     max_batches: Optional[int] = None,
     layout_kwargs: Optional[Dict] = None,
 ) -> go.Figure:
-    """Plot cumulative harvested biomass (dry and wet) and harvest volume.
+    """Plot cumulative harvested and lost biomass with the outlet volumes.
 
-    The biomass traces are calculated from the incremental ``BatchData.cells_out``
-    array after subtracting ``BatchData.cells_lost``. It therefore excludes
-    non-harvested cell losses, such as a cell-separator leak. Cell counts are
-    converted to kg with the dry and wet cell mass in
-    ``parameters.cell_properties``.
+    Harvested biomass excludes cells that left without being harvested, such as
+    through a cell-separator leak; those are drawn separately as losses. Cell
+    counts are converted to kg with the dry and wet cell mass in
+    ``parameters.cell_properties``. The volume panel separates the harvest
+    stream from the cell-free permeate.
     
     Parameters
     ----------
@@ -98,7 +104,7 @@ def plot_simulation_cumulative_harvest(
     Returns
     -------
     plotly.graph_objects.Figure
-        Figure with dry-biomass, wet-biomass (kg), and volume (L) panels.
+        Figure with biomass (kg), losses (kg), and outlet-volume (L) panels.
         
     Examples
     --------
@@ -123,11 +129,15 @@ def plot_simulation_cumulative_harvest(
     batch_ends = []
     all_times = []
     all_biomass = []
+    all_lost = []
     all_volume = []
+    all_permeate = []
     
     t_offset = 0
     cumul_biomass_offset = 0
+    cumul_lost_offset = 0
     cumul_volume_offset = 0
+    cumul_permeate_offset = 0
     
     for batch_idx in range(n_batches):
         batch = sim_data.batches[batch_idx]
@@ -139,35 +149,50 @@ def plot_simulation_cumulative_harvest(
         # cells_out and cells_lost are incremental per-timestep; cumsum to get running totals.
         # cells_out is the total boundary biomass; exclude non-harvested losses
         # (e.g. perfusion separator leak) so the plot reflects harvested product.
-        cells_harvested = np.cumsum(np.asarray(batch.cells_out, dtype=float))
-        if batch.cells_lost is not None:
-            cells_harvested = cells_harvested - np.cumsum(np.asarray(batch.cells_lost, dtype=float))
-        biomass_batch = cells_harvested * dry_cell_mass / 1000  # Convert to kg
-        volume_batch = np.cumsum(np.asarray(batch.harvest_volume, dtype=float))
-        
-        # Add offset from previous batches
-        biomass_batch = biomass_batch + cumul_biomass_offset
-        volume_batch = volume_batch + cumul_volume_offset
-        
-        # Append to overall arrays
+        if batch.cells_harvested is not None:
+            cells_harvested = np.cumsum(np.asarray(batch.cells_harvested, dtype=float))
+        else:
+            # Older results store only the total crossing the boundary.
+            cells_harvested = np.cumsum(np.asarray(batch.cells_out, dtype=float))
+            if batch.cells_lost is not None:
+                cells_harvested -= np.cumsum(np.asarray(batch.cells_lost, dtype=float))
+        lost = (np.zeros(len(t_batch)) if batch.cells_lost is None
+                else np.cumsum(np.asarray(batch.cells_lost, dtype=float)))
+        permeate = (np.zeros(len(t_batch)) if batch.permeate_volume is None
+                    else np.cumsum(np.asarray(batch.permeate_volume, dtype=float)))
+
+        biomass_batch = cells_harvested * dry_cell_mass / 1000 + cumul_biomass_offset
+        lost_batch = lost * dry_cell_mass / 1000 + cumul_lost_offset
+        volume_batch = np.cumsum(np.asarray(batch.harvest_volume, dtype=float)) + cumul_volume_offset
+        permeate_batch = permeate + cumul_permeate_offset
+
         all_times.extend(t_batch)
         all_biomass.extend(biomass_batch)
+        all_lost.extend(lost_batch)
         all_volume.extend(volume_batch)
-        
+        all_permeate.extend(permeate_batch)
+
         # Update offsets for next batch (np.sum of incremental = batch total)
         t_offset = t_batch[-1]
         batch_ends.append(t_offset)
         cumul_biomass_offset = biomass_batch[-1]
+        cumul_lost_offset = lost_batch[-1]
         cumul_volume_offset = volume_batch[-1]
+        cumul_permeate_offset = permeate_batch[-1]
     
     dry_biomass = np.asarray(all_biomass)
     times, cols = np.asarray(all_times), 3
-    fig = panel_grid(("Dry biomass", "Wet biomass", "Harvest volume"), cols)
-    add_panel(fig, 0, cols, times, [("Dry biomass", dry_biomass, COLORS["cells"])], "kg")
-    add_panel(fig, 1, cols, times,
-              [("Wet biomass", dry_biomass * wet_cell_mass / dry_cell_mass, COLORS["cells"])], "kg")
-    add_panel(fig, 2, cols, times, [("Harvest volume", all_volume, COLORS["harvest"])], "L")
-    return _finish_campaign(fig, "Cumulative harvest", sim_data, batch_ends, layout_kwargs)
+    fig = panel_grid(("Harvested biomass", "Biomass lost", "Outlet volume"), cols)
+    add_panel(fig, 0, cols, times, [
+        ("Dry mass", dry_biomass, COLORS["cells"]),
+        ("Wet mass", dry_biomass * wet_cell_mass / dry_cell_mass, COLORS["feed"]),
+    ], "kg")
+    add_panel(fig, 1, cols, times, [("Lost, not harvested", all_lost, COLORS["harvest"])], "kg dry")
+    add_panel(fig, 2, cols, times, [
+        ("Harvest", all_volume, COLORS["harvest"]),
+        ("Permeate", all_permeate, COLORS["permeate"]),
+    ], "L")
+    return _finish_campaign(fig, "Cumulative harvest and losses", sim_data, batch_ends, layout_kwargs)
 
 
 def plot_simulation_cumulative_medium_use(
@@ -175,12 +200,13 @@ def plot_simulation_cumulative_medium_use(
     max_batches: Optional[int] = None,
     layout_kwargs: Optional[Dict] = None,
 ) -> go.Figure:
-    """Plot cumulative external batch medium, feed medium, and base solution.
+    """Plot cumulative batch medium, feed medium, base, and acid solution.
 
     The areas are stacked, so the top edge is the total inlet volume: the sum of
     the stored increments ``BatchData.batch_medium_in``,
-    ``BatchData.feed_medium_in``, and ``BatchData.base_in``. Base solution is shown separately because it is
-    added by pH control rather than as culture medium.
+    ``BatchData.feed_medium_in``, ``BatchData.base_in``, and
+    ``BatchData.acid_in``. Base and acid are shown separately because pH control
+    adds them, not the culture medium. A stream that stays at zero is left out.
     
     Parameters
     ----------
@@ -219,6 +245,8 @@ def plot_simulation_cumulative_medium_use(
     cumul_batch_offset = 0
     cumul_feed_offset = 0
     cumul_base_offset = 0
+    all_acid = []
+    cumul_acid_offset = 0.0
     
     for batch_idx in range(n_batches):
         batch = sim_data.batches[batch_idx]
@@ -231,7 +259,13 @@ def plot_simulation_cumulative_medium_use(
         feed_medium = np.cumsum(np.asarray(batch.feed_medium_in, dtype=float)) + cumul_feed_offset
         base_medium_raw = batch.base_in if batch.base_in is not None else np.zeros_like(batch.t_points, dtype=float)
         base_medium = np.cumsum(np.asarray(base_medium_raw, dtype=float)) + cumul_base_offset
-        total_medium = batch_medium + feed_medium + base_medium
+        acid_raw = getattr(batch, "acid_in", None)
+        if acid_raw is None:
+            acid_raw = np.zeros_like(batch.t_points, dtype=float)
+        acid = np.cumsum(np.asarray(acid_raw, dtype=float)) + cumul_acid_offset
+        total_medium = batch_medium + feed_medium + base_medium + acid
+        all_acid.extend(acid)
+        cumul_acid_offset = acid[-1]
         
         # Append to overall arrays
         all_times.extend(t_batch)
@@ -253,6 +287,7 @@ def plot_simulation_cumulative_medium_use(
         ("Batch medium", all_batch_medium, COLORS["batch_medium"]),
         ("Feed medium", all_feed_medium, COLORS["feed"]),
         ("Base solution", all_base_medium, COLORS["base"]),
+        ("Acid solution", all_acid, COLORS["acid"]),
     ]
     for name, values, color in streams:
         if np.any(values):
@@ -358,6 +393,163 @@ def plot_simulation_cumulative_base_use(
     if not np.any(all_base_use):
         add_note(fig, "No base was added.")
     return _finish_campaign(fig, "Cumulative base use", sim_data, batch_ends, layout_kwargs)
+
+
+def plot_simulation_cumulative_heat(
+    source: Union['CellCultureSimulation', 'SimulationData'],
+    max_batches: Optional[int] = None,
+    layout_kwargs: Optional[Dict] = None,
+) -> go.Figure:
+    """Plot the cumulative metabolic heat released over the batch sequence.
+
+    The curve accumulates the incremental ``BatchData.heat_generated`` values
+    and is shown in MJ. It is the heat the culture releases, which a cooling
+    system has to remove; it excludes mixing and sparging.
+
+    Parameters
+    ----------
+    source : CellCultureSimulation or SimulationData
+        Simulation results to visualize.
+    max_batches : int, optional
+        Maximum number of leading batches to include. If ``None``, include all
+        available batches.
+    layout_kwargs : dict, optional
+        Keyword arguments that override the default Plotly layout.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Figure containing the cumulative heat in MJ.
+
+    Raises
+    ------
+    ValueError
+        If no selected batch stores the heat released.
+
+    Examples
+    --------
+    >>> fig = plot_simulation_cumulative_heat(sim, max_batches=5)
+    >>> fig.show()
+    """
+    sim_data = get_simulation_data(source)
+    n_batches = len(sim_data.batches) if max_batches is None else min(max_batches, len(sim_data.batches))
+
+    all_times, all_heat, batch_ends = [], [], []
+    t_offset = cumulative_offset = 0.0
+    for batch in sim_data.batches[:n_batches]:
+        if batch.heat_generated is None:
+            raise ValueError("Heat data not available for all batches")
+        t_batch = np.asarray(batch.t_points, dtype=float) + t_offset
+        # Stored in kJ per time step.
+        heat_batch = np.cumsum(np.asarray(batch.heat_generated, dtype=float)) / 1000 + cumulative_offset
+        all_times.extend(t_batch)
+        all_heat.extend(heat_batch)
+        t_offset = t_batch[-1]
+        batch_ends.append(t_offset)
+        cumulative_offset = heat_batch[-1]
+
+    fig = panel_grid(("Heat released",), 1)
+    fig.update_layout(width=1000)
+    add_panel(fig, 0, 1, np.asarray(all_times), [("Heat", all_heat, COLORS["heat"])], "MJ")
+    return _finish_campaign(fig, "Cumulative heat released", sim_data, batch_ends, layout_kwargs)
+
+
+# (label, BatchData field prefix)
+_BALANCE_COMPOUNDS = [
+    ("Glucose", "glucose"),
+    ("Glutamine", "glutamine"),
+    ("Amino acids", "AA"),
+    ("Lactate", "lactate"),
+    ("Ammonium", "ammonium"),
+    ("Oxygen", "oxygen"),
+    ("Inorganic carbon", "CT"),
+]
+
+# Here color tells the three amounts apart, because the compound is on the axis.
+_BALANCE_COLORS = {"In": COLORS["feed"], "Out": COLORS["lactate"], "Net": COLORS["cells"]}
+
+
+def plot_simulation_balances(
+    source: Union['CellCultureSimulation', 'SimulationData'],
+    max_batches: Optional[int] = None,
+    layout_kwargs: Optional[Dict] = None,
+) -> go.Figure:
+    """Plot how much of each compound entered, left, and was turned over.
+
+    The stored boundary increments are summed over the selected batches. "In"
+    counts the batch medium, the feed, and oxygen transferred into the liquid;
+    "Out" counts every outlet stream, including what leaves unused; "Net" is
+    the difference, negative when the culture consumed the compound and
+    positive when it produced it.
+    Metabolic water has a net amount only.
+
+    Parameters
+    ----------
+    source : CellCultureSimulation or SimulationData
+        Simulation results to visualize.
+    max_batches : int, optional
+        Maximum number of leading batches to include. If ``None``, include all
+        available batches.
+    layout_kwargs : dict, optional
+        Keyword arguments that override the default Plotly layout.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Grouped bar figure of the inlet, outlet, and net amounts in mol.
+
+    Raises
+    ------
+    ValueError
+        If no selected batch stores the boundary amounts.
+
+    Examples
+    --------
+    >>> fig = plot_simulation_balances(sim.data)
+    >>> fig.show()
+    """
+    sim_data = get_simulation_data(source)
+    n_batches = len(sim_data.batches) if max_batches is None else min(max_batches, len(sim_data.batches))
+    batches = sim_data.batches[:n_batches]
+
+    def total(prefix: str, suffix: str) -> Optional[float]:
+        amounts = [getattr(batch, f"{prefix}_{suffix}", None) for batch in batches]
+        if any(amount is None for amount in amounts):
+            return None
+        # Stored as increments in mmol; shown in mol.
+        return float(sum(np.sum(np.asarray(a, dtype=float)) for a in amounts)) / 1000
+
+    compounds = [(label, [total(prefix, s) for s in ("in", "out", "net")])
+                 for label, prefix in _BALANCE_COMPOUNDS]
+    compounds = [c for c in compounds if None not in c[1]]
+    # Metabolic water has no inlet or outlet record, only what the cells made.
+    water = total("water", "produced")
+    if compounds and water is not None:
+        compounds.append(("Water (metabolic)", [None, None, water]))
+    if not compounds:
+        raise ValueError(
+            "Boundary amounts are not available. Run the simulation with "
+            "store_batches=True."
+        )
+
+    fig = go.Figure()
+    for name, values in zip(("In", "Out", "Net"), zip(*[amounts for _, amounts in compounds])):
+        fig.add_trace(go.Bar(
+            x=[label for label, _ in compounds], y=list(values), name=name,
+            marker=dict(color=_BALANCE_COLORS[name], line=dict(width=0)),
+            hovertemplate=f"{name}: %{{y:.4g}} mol<extra></extra>",
+        ))
+    fig.update_layout(
+        barmode="group", bargap=0.35, height=520, width=1000,
+        yaxis_title="mol", legend=dict(orientation="h", x=0, y=1,
+                                       xanchor="left", yanchor="bottom"),
+        margin=dict(l=60, r=20, t=135, b=55),
+    )
+    return finish(
+        fig, f"Balances: {getattr(sim_data, 'simulation_type', 'Simulation')}",
+        "Net is out minus in: negative was consumed, positive was produced",
+        layout_kwargs,
+    )
 
 
 def plot_simulation_profiles(

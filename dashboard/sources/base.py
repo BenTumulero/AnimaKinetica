@@ -80,7 +80,7 @@ class DashboardModel:
     """Normalized view model consumed by all dashboard pages."""
 
     name: str                                   # Display name (file stem)
-    source_path: Path                           # Original file location
+    source_path: Optional[Path]                 # Original file; None for a new run
     source_kind: str                            # "pickle" | "excel"
     capabilities: CapabilityFlags = field(default_factory=CapabilityFlags)
     metadata: Dict[str, Any] = field(default_factory=dict)

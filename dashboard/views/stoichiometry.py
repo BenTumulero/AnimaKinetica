@@ -25,3 +25,10 @@ def render(model: DashboardModel, batch_number: int) -> None:
         return
 
     render_figure(data.plot_stoichiometric_yields(batch_number=batch_number))
+
+    try:
+        figure = data.plot_excess_kinetic_rates(batch_number=batch_number)
+    except (AttributeError, ValueError):
+        return  # Only the excess kinetic model records these rates.
+    render_figure(figure)
+

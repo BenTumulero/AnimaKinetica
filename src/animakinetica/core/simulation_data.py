@@ -758,12 +758,20 @@ class BatchData:
     q_O2_list: Optional[np.ndarray] = None  # O2 uptake rate (mmol/cell/h)
     q_CO2_list: Optional[np.ndarray] = None  # CO2 production rate (mmol/cell/h)
     q_AA_list: Optional[np.ndarray] = None  # Amino acid uptake rate (mmol/cell/h)
+    # Components of the excess kinetic model (mmol/cell/h), zero for other models
+    q_Glc_ana_list: Optional[np.ndarray] = None  # Glucose uptake for growth
+    q_Glc_cat_lim_list: Optional[np.ndarray] = None  # Limited glucose catabolism
+    q_Glc_exc_list: Optional[np.ndarray] = None  # Excess glucose uptake
+    q_Gln_exc_list: Optional[np.ndarray] = None  # Excess glutamine uptake
+    q_Lac_lim_list: Optional[np.ndarray] = None  # Limited lactate formation
+    q_Lac_exc_list: Optional[np.ndarray] = None  # Excess lactate formation
     q_H2O_list: Optional[np.ndarray] = None  # Metabolic water production rate (mmol/cell/h)
     heat_rate_list: Optional[np.ndarray] = None  # Volumetric heat-generation rate (kJ/L/h)
     lag_term_list: Optional[np.ndarray] = None  # Lag term
     NF_glucose_list: Optional[np.ndarray] = None  # Glucose nutrient factor
     NF_glutamine_list: Optional[np.ndarray] = None  # Glutamine nutrient factor
     NF_O2_list: Optional[np.ndarray] = None  # O2 nutrient factor
+    NF_AA_list: Optional[np.ndarray] = None  # Amino-acid nutrient factor (-)
     NF_list: Optional[np.ndarray] = None  # Combined nutrient factor
     IF_O2_list: Optional[np.ndarray] = None  # O2 inhibition factor
     IF_CO2_list: Optional[np.ndarray] = None  # CO2 inhibition factor
@@ -835,6 +843,24 @@ class BatchData:
         """
         from animakinetica.analysis.batch_visualization import plot_batch_metabolism
         return plot_batch_metabolism(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
+
+    def plot_response_curves(self, layout_kwargs: Optional[Dict] = None):
+        """Plot the response curves of the kinetic model for this batch.
+
+        Parameters
+        ----------
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Response-curve figure, without reference lines that need the
+            simulation parameters.
+        """
+        from animakinetica.analysis.kinetic_visualization import plot_model_response_curves
+        return plot_model_response_curves(self, batch_number=self.batch_number,
+                                          layout_kwargs=layout_kwargs)
 
     def plot_volume_feed(self, layout_kwargs: Optional[Dict] = None):
         """Plot culture volume and the liquid flows in and out.
@@ -948,6 +974,22 @@ class BatchData:
         from animakinetica.analysis.stoichiometric_visualization import plot_stoichiometric_yields
         return plot_stoichiometric_yields(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
     
+    def plot_excess_kinetic_rates(self, layout_kwargs: Optional[Dict] = None):
+        """Plot the empirical excess-kinetics rates of this batch.
+
+        Parameters
+        ----------
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Glucose, glutamine, and lactate rates in pmol/cell/h.
+        """
+        from animakinetica.analysis.stoichiometric_visualization import plot_excess_kinetic_rates
+        return plot_excess_kinetic_rates(self, batch_number=self.batch_number, layout_kwargs=layout_kwargs)
+
     def plot_pH_control(self, layout_kwargs: Optional[Dict] = None):
         """Plot pH-control state, acid/base rates, and carbon-dioxide control.
 
@@ -995,7 +1037,9 @@ class BatchDataAccumulator:
     _KINETIC_TRACE_FIELDS = (
         'mu_list', 'q_Glc_list', 'q_Gln_list', 'q_Lac_list', 'q_Amm_list',
         'q_O2_list', 'q_CO2_list', 'q_AA_list', 'q_H2O_list', 'heat_rate_list',
-        'lag_term_list', 'NF_glucose_list', 'NF_glutamine_list', 'NF_O2_list', 'NF_list',
+        'q_Glc_ana_list', 'q_Glc_cat_lim_list', 'q_Glc_exc_list', 'q_Gln_exc_list',
+        'q_Lac_lim_list', 'q_Lac_exc_list',
+        'lag_term_list', 'NF_glucose_list', 'NF_glutamine_list', 'NF_O2_list', 'NF_AA_list', 'NF_list',
         'IF_O2_list', 'IF_CO2_list', 'IF_lactate_list', 'IF_ammonia_list',
         'IF_osmolality_list', 'IF_list',
     )
@@ -3044,6 +3088,25 @@ class SimulationData:
         from animakinetica.analysis.batch_visualization import plot_batch_metabolism
         return plot_batch_metabolism(self, batch_number=batch_number, layout_kwargs=layout_kwargs)
 
+    def plot_response_curves(self, batch_number: int = 1, layout_kwargs: Optional[Dict] = None):
+        """Plot the response curves of the kinetic model.
+
+        Parameters
+        ----------
+        batch_number : int, default=1
+            One-based batch whose visited range is shaded.
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Response-curve figure for the selected batch.
+        """
+        from animakinetica.analysis.kinetic_visualization import plot_model_response_curves
+        return plot_model_response_curves(self, batch_number=batch_number,
+                                          layout_kwargs=layout_kwargs)
+
     def plot_volume_feed(self, batch_number: int = 1, layout_kwargs: Optional[Dict] = None):
         """Plot culture volume and the liquid flows in and out.
 
@@ -3170,6 +3233,24 @@ class SimulationData:
         from animakinetica.analysis.kinetic_visualization import plot_kinetics
         return plot_kinetics(self, batch_number=batch_number, layout_kwargs=layout_kwargs)
 
+    def plot_excess_kinetic_rates(self, batch_number: int = 1, layout_kwargs: Optional[Dict] = None):
+        """Plot the empirical excess-kinetics rates of one batch.
+
+        Parameters
+        ----------
+        batch_number : int, default=1
+            One-based batch identifier.
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Glucose, glutamine, and lactate rates in pmol/cell/h.
+        """
+        from animakinetica.analysis.stoichiometric_visualization import plot_excess_kinetic_rates
+        return plot_excess_kinetic_rates(self, batch_number=batch_number, layout_kwargs=layout_kwargs)
+
     def plot_stoichiometric_yields(self, batch_number: int = 1, layout_kwargs: Optional[Dict] = None):
         """Plot tracked stoichiometric yield coefficients.
 
@@ -3261,6 +3342,44 @@ class SimulationData:
         from animakinetica.analysis.gas_visualization import plot_simulation_cumulative_gas_use
         return plot_simulation_cumulative_gas_use(self, max_batches=max_batches, layout_kwargs=layout_kwargs)
     
+    def plot_cumulative_heat(self, max_batches: Optional[int] = None, layout_kwargs: Optional[Dict] = None):
+        """Plot the cumulative metabolic heat released.
+
+        Parameters
+        ----------
+        max_batches : int, optional
+            Maximum number of leading batches to include. ``None`` includes all
+            available batches.
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Cumulative-heat figure for the selected batches.
+        """
+        from animakinetica.analysis.process_visualization import plot_simulation_cumulative_heat
+        return plot_simulation_cumulative_heat(self, max_batches=max_batches, layout_kwargs=layout_kwargs)
+
+    def plot_balances(self, max_batches: Optional[int] = None, layout_kwargs: Optional[Dict] = None):
+        """Plot what entered, left, and was consumed or produced.
+
+        Parameters
+        ----------
+        max_batches : int, optional
+            Maximum number of leading batches to include. ``None`` includes all
+            available batches.
+        layout_kwargs : dict, optional
+            Layout options merged into the default Plotly layout.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Balance figure for the selected batches.
+        """
+        from animakinetica.analysis.process_visualization import plot_simulation_balances
+        return plot_simulation_balances(self, max_batches=max_batches, layout_kwargs=layout_kwargs)
+
     def plot_profiles(self, max_batches: Optional[int] = None, layout_kwargs: Optional[Dict] = None):
         """Plot campaign profiles for tracked states and controls.
 
@@ -3294,9 +3413,9 @@ class SimulationData:
         Returns
         -------
         dict of str to plotly.graph_objects.Figure
-            Twenty figures keyed by descriptive identifiers: eleven for the
-            selected batch, four cumulative, and five campaign profiles
-            (cell density, glucose, glutamine, lactate, and ammonia).
+            Twenty-two figures keyed by descriptive identifiers: eleven for
+            the selected batch, six for the whole campaign, and five campaign
+            profiles (cell density, glucose, glutamine, lactate, and ammonia).
         """
         batch_plots = {
             'batch_biomass_metabolites': self.plot_biomass_metabolites,
@@ -3316,6 +3435,8 @@ class SimulationData:
             'cumulative_medium': self.plot_cumulative_medium_use,
             'cumulative_base': self.plot_cumulative_base_use,
             'cumulative_gas': self.plot_cumulative_gas_use,
+            'cumulative_heat': self.plot_cumulative_heat,
+            'balances': self.plot_balances,
         }
         profile_keys = {
             'Cell density': 'profile_cell_density',

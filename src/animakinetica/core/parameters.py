@@ -1117,6 +1117,60 @@ class GasTransferConstants:
     D_L_O2: Parameter
     D_L_CO2: Parameter
 
+_POSITIVE_PARAMETERS = """
+    cell_properties.td cell_properties.wet_cell_mass cell_properties.dry_mass_fraction
+    cell_properties.M_biomass cell_properties.M_protein cell_properties.M_AAs_ex_glutamine
+    cell_properties.X_viscosity_limit
+    acid_base_properties.acid_concentration acid_base_properties.base_concentration
+    kinetics.K_Glc kinetics.K_Gln kinetics.K_O2 kinetics.IC50_O2 kinetics.IC50_CO2
+    kinetics.IC100_CO2 kinetics.IC50_Lac kinetics.IC100_Lac kinetics.IC50_Amm
+    kinetics.IC100_Amm kinetics.IC50_Osm kinetics.IC100_Osm
+    reactor.V_reactor reactor.D_reactor reactor.P_operating reactor.d_impeller
+    reactor.power_number reactor.N_max reactor.Fg_max reactor.pH_tolerance
+    reactor.max_fill_fraction reactor.batch_init_fraction reactor.F_L_max_specific
+    initial_conditions.X_inoc
+    process_schedule.yearly_uptime process_schedule.max_culture_age
+    gas_transfer.H_O2 gas_transfer.H_CO2 gas_transfer.D_L_O2 gas_transfer.D_L_CO2
+"""
+
+_NON_NEGATIVE_PARAMETERS = """
+    cell_properties.Xv_min kinetics.t_lag kinetics.n_O2 kinetics.n_CO2
+    acid_base_properties.D_base_max acid_base_properties.D_acid_max
+    reactor.N_min reactor.Fg_min reactor.DO_setpoint
+    initial_conditions.C_Glc_init initial_conditions.C_Gln_init
+    initial_conditions.C_Lac_init initial_conditions.C_Amm_init
+    initial_conditions.C_AA_init initial_conditions.C_CT_init
+    initial_conditions.C_Na_init initial_conditions.osm_bg_init
+    initial_conditions.C_O2_init
+    fed_batch.C_Glc_feed fed_batch.C_Gln_feed fed_batch.C_AA_feed
+    fed_batch.osm_bg_feed fed_batch.F_L0_specific fed_batch.CSFR
+    chemostat.D chemostat.C_Glc_feed chemostat.C_Gln_feed chemostat.C_AA_feed
+    chemostat.osm_bg_feed
+    perfusion.B perfusion.D_baseline perfusion.CSPR perfusion.k_Lac perfusion.k_Amm
+    perfusion.C_Glc_feed perfusion.C_Gln_feed perfusion.C_AA_feed perfusion.osm_bg_feed
+"""
+
+_FRACTION_PARAMETERS = """
+    cell_properties.dry_mass_fraction cell_properties.protein_fraction
+    cell_properties.lipid_fraction cell_properties.carbohydrate_fraction
+    cell_properties.nucleic_acid_fraction
+    reactor.max_fill_fraction reactor.batch_init_fraction
+    reactor.y_O2_min reactor.y_O2_max reactor.y_CO2_min reactor.y_CO2_max
+    perfusion.eff_separator
+"""
+
+_PH_PARAMETERS = "reactor.pH_setpoint shared_medium_properties.pH initial_conditions.pH_init"
+
+# (lower, upper, must the lower value be strictly smaller?)
+_ORDERED_PARAMETERS = (
+    ("reactor.d_impeller", "reactor.D_reactor", True),
+    ("reactor.N_min", "reactor.N_max", False),
+    ("reactor.Fg_min", "reactor.Fg_max", False),
+    ("reactor.y_O2_min", "reactor.y_O2_max", False),
+    ("reactor.y_CO2_min", "reactor.y_CO2_max", False),
+)
+
+
 @dataclass
 class SimulationParameters:
     """Complete parameter configuration used to construct a simulation.
@@ -1417,6 +1471,71 @@ class SimulationParameters:
         
         return modified_param_obj
 
+
+    def validate(self) -> None:
+        """Check that the values are physically possible and consistent.
+
+        The limits only exclude values that cannot describe a real process or
+        that the model cannot integrate. They are not validated ranges for any
+        cell line or reactor.
+
+        Raises
+        ------
+        ParameterValidationError
+            Listing every value that fails a check.
+        """
+        problems: List[str] = []
+
+        # Every numeric value must be finite.
+        values: Dict[str, float] = {}
+        for section_field in fields(self):
+            section = getattr(self, section_field.name)
+            if section_field.name == 'metadata' or section is None:
+                continue
+            for item in fields(section):
+                parameter = getattr(section, item.name)
+                if not isinstance(parameter, Parameter) or parameter.value is None:
+                    continue
+                path = f"{section_field.name}.{item.name}"
+                try:
+                    value = float(parameter.value)
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(value):
+                    values[path] = value
+                else:
+                    problems.append(f"{path} must be a finite number, got {value}")
+
+        def check(paths: str, rule, requirement: str) -> None:
+            for path in paths.split():
+                if path in values and not rule(values[path]):
+                    problems.append(f"{path} must be {requirement}, got {values[path]:g}")
+
+        check(_POSITIVE_PARAMETERS, lambda v: v > 0, "larger than 0")
+        check(_NON_NEGATIVE_PARAMETERS, lambda v: v >= 0, "0 or larger")
+        check(_FRACTION_PARAMETERS, lambda v: 0 <= v <= 1, "between 0 and 1")
+        check(_PH_PARAMETERS, lambda v: 0 < v < 14, "between 0 and 14")
+
+        for low, high, strict in _ORDERED_PARAMETERS:
+            if low in values and high in values:
+                too_high = values[low] >= values[high] if strict else values[low] > values[high]
+                if too_high:
+                    relation = "smaller than" if strict else "at most"
+                    problems.append(
+                        f"{low} ({values[low]:g}) must be {relation} "
+                        f"{high} ({values[high]:g})"
+                    )
+
+        for buffer in self.acid_base_properties.buffers or []:
+            for name in ('C_init', 'C_feed'):
+                value = float(getattr(buffer, name).value)
+                if not (np.isfinite(value) and value >= 0):
+                    problems.append(f"buffer {buffer.name} {name} must be 0 or larger, got {value:g}")
+
+        if problems:
+            raise ParameterValidationError(
+                "Invalid simulation parameters:\n- " + "\n- ".join(problems)
+            )
 
     def create_mode_adjusted_copy(self, operating_mode: Any) -> 'SimulationParameters':
         """Return a copy with operating-mode-specific defaults applied.
@@ -2029,4 +2148,4 @@ if __name__ == "__main__":
     # Example of parameter access
     print(f"\nExample access: mu_max = {params.kinetics.mu_max}")
     print(f"Example access: X_inoc = {params.initial_conditions.X_inoc}")
-    
+    

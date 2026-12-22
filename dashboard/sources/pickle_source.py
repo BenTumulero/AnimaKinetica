@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import numpy as np
 
@@ -36,7 +36,12 @@ class PickleSource:
         return sorted(files, key=lambda p: str(p).lower())
 
     def load(self, path: Path) -> DashboardModel:
-        obj = load_pickle_object(str(path))
+        return self.from_object(load_pickle_object(str(path)), path.stem, path)
+
+    def from_object(
+        self, obj: Any, name: str, path: Optional[Path] = None
+    ) -> DashboardModel:
+        """Build the view model from a result or simulation object in memory."""
         if hasattr(obj, "data") and hasattr(obj.data, "batches"):
             # Full CellCultureSimulation pickle — resolve to its results.
             data: SimulationData = obj.data
@@ -53,7 +58,7 @@ class PickleSource:
             optimized = None  # Unknown: flag is not serialized on SimulationData
         else:
             raise TypeError(
-                f"Pickle '{path.name}' contains a {type(obj).__name__} object, "
+                f"'{name}' contains a {type(obj).__name__} object, "
                 "which is not a SimulationData or CellCultureSimulation result."
             )
 
@@ -103,7 +108,7 @@ class PickleSource:
         )
 
         return DashboardModel(
-            name=path.stem,
+            name=name,
             source_path=path,
             source_kind=self.source_kind,
             capabilities=capabilities,

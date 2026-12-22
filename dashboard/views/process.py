@@ -1,5 +1,5 @@
-"""Full Cultivation sub-tabs: batch comparison, campaign profiles, harvest,
-and resource use."""
+"""Full Cultivation sub-tabs: batch comparison, campaign profiles, harvest and
+losses, resource use, and balances."""
 
 from __future__ import annotations
 
@@ -124,13 +124,18 @@ def _render_cumulative(model: DashboardModel, *plot_names: str, max_batches: int
 
 
 def render_harvest(model: DashboardModel, max_batches: int) -> None:
-    """Cumulative harvest over the batch sequence."""
+    """Cumulative harvested and lost biomass over the batch sequence."""
     _render_cumulative(model, "plot_cumulative_harvest", max_batches=max_batches)
 
 
 def render_resource_use(model: DashboardModel, max_batches: int) -> None:
-    """Cumulative medium, base, and gas use over the batch sequence."""
+    """Cumulative medium, base, gas, and heat over the batch sequence."""
     _render_cumulative(
         model, "plot_cumulative_medium_use", "plot_cumulative_base_use",
-        "plot_cumulative_gas_use", max_batches=max_batches,
+        "plot_cumulative_gas_use", "plot_cumulative_heat", max_batches=max_batches,
     )
+
+
+def render_balances(model: DashboardModel, max_batches: int) -> None:
+    """Inlet, outlet, and net amount of each compound."""
+    _render_cumulative(model, "plot_balances", max_batches=max_batches)

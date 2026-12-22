@@ -13,7 +13,10 @@ Sections:
 
 from __future__ import annotations
 
+import numpy as np
+import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 from sources.base import DashboardModel
 
@@ -140,6 +143,64 @@ def _render_objectives(scoring: dict) -> None:
     st.dataframe(rows, width="stretch", hide_index=True)
 
 
+def _population_figure(opt_config, population, energies):
+    """Plot the score of each final member against each optimized parameter.
+
+    Parameters
+    ----------
+    opt_config : dict
+        Parameter path to settings with ``bounds``, in the order of the
+        population columns.
+    population : array-like, shape (n_members, n_parameters)
+        Final population, in the parameters' own units.
+    energies : array-like, shape (n_members,)
+        Score of each member (-). Lower is better.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure or None
+        One panel per parameter, or ``None`` if no member has a finite score.
+    """
+    population = np.asarray(population, dtype=float)
+    energies = np.asarray(energies, dtype=float)
+    finite = np.isfinite(energies)
+    if not finite.any():
+        return None
+    population, energies = population[finite], energies[finite]
+    best = int(np.argmin(energies))
+
+    names = list(opt_config)
+    cols = min(3, len(names))
+    rows = -(-len(names) // cols)
+    figure = make_subplots(
+        rows=rows, cols=cols, shared_yaxes=True,
+        subplot_titles=[name.split(".")[-1] for name in names],
+        vertical_spacing=min(0.3, 90 / (260 * rows)), horizontal_spacing=0.05,
+    )
+    for i, name in enumerate(names):
+        row, col = i // cols + 1, i % cols + 1
+        for label, members, marker in (
+            ("Members", slice(None), dict(size=8, color="#257de0", opacity=0.6)),
+            ("Best", [best], dict(size=13, color="#f47230", symbol="diamond")),
+        ):
+            figure.add_trace(go.Scatter(
+                x=population[members, i], y=energies[members], mode="markers",
+                name=label, legendgroup=label, showlegend=i == 0, marker=marker,
+                hovertemplate=f"{label}: %{{x:.4g}}, score %{{y:.4g}}<extra></extra>",
+            ), row=row, col=col)
+        bounds = opt_config[name].get("bounds") if isinstance(opt_config[name], dict) else None
+        if bounds:
+            pad = 0.03 * (bounds[1] - bounds[0])
+            figure.update_xaxes(range=[bounds[0] - pad, bounds[1] + pad], row=row, col=col)
+    figure.update_yaxes(title_text="Score", col=1)
+    figure.update_layout(
+        height=120 + 260 * rows, template="plotly_white",
+        legend=dict(orientation="h", x=0, y=1, yanchor="top", yref="container"),
+        margin=dict(t=80),
+    )
+    return figure
+
+
 def _render_de_result(manager, result) -> None:
     """Differential evolution result fields as a table + population view."""
     st.markdown("#### Differential evolution result")
@@ -180,11 +241,20 @@ def _render_de_result(manager, result) -> None:
     opt_config = getattr(manager, "opt_config", None) or {}
     if population is not None and energies is not None and opt_config:
         param_names = list(opt_config.keys())
+        figure = _population_figure(opt_config, population, energies)
+        if figure is not None:
+            st.markdown("##### Final population")
+            st.caption(
+                "Each dot is one member; a lower score is better. Each x axis spans "
+                "the search bounds, so dots gathered in a narrow band mark a "
+                "well-determined parameter and dots against an edge suggest the "
+                "bound limits the result."
+            )
+            st.plotly_chart(figure, width="stretch")
         with st.expander(f"Final population ({len(energies)} members, best first)"):
             pop_rows = []
-            for i, (energy, vector) in enumerate(
-                zip(energies, population), start=1
-            ):
+            ranked = sorted(zip(energies, population), key=lambda member: member[0])
+            for i, (energy, vector) in enumerate(ranked, start=1):
                 row = {"Rank": i, "Score": _fmt(energy)}
                 for name, value in zip(param_names, vector):
                     row[name] = float(value)

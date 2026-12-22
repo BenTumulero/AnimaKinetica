@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from animakinetica.core.simulation_data import SimulationData, BatchData
 
 # Module metadata
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "plot_batch_biomass_metabolites",
@@ -199,6 +199,8 @@ def add_nutrient_factors(fig: go.Figure, index: int, cols: int, batch) -> None:
         ("Glucose", batch.NF_glucose_list, COLORS["glucose"]),
         ("Glutamine", batch.NF_glutamine_list, COLORS["glutamine"]),
         ("O₂", batch.NF_O2_list, COLORS["oxygen"]),
+        # Results saved by an earlier version do not hold this trace.
+        ("Amino acids", getattr(batch, "NF_AA_list", None), COLORS["amino_acids"]),
         ("Combined", batch.NF_list, COLORS["combined"], _COMBINED_LINE),
     ], "Factor (1 = no limitation)", y_range=[0, 1.05])
 
@@ -218,6 +220,8 @@ def add_inhibition_factors(fig: go.Figure, index: int, cols: int, batch) -> None
 def add_specific_rates(fig: go.Figure, first: int, cols: int, batch) -> None:
     """Add uptake, production, and gas-exchange panels to a panel grid.
 
+    The uptake panel holds glucose, glutamine, and total amino acids.
+
     Recorded rates are positive for uptake as well as production.
     """
     def scaled(values):
@@ -227,6 +231,7 @@ def add_specific_rates(fig: go.Figure, first: int, cols: int, batch) -> None:
     add_panel(fig, first, cols, batch.t_points, [
         ("Glucose", scaled(batch.q_Glc_list), COLORS["glucose"]),
         ("Glutamine", scaled(batch.q_Gln_list), COLORS["glutamine"]),
+        ("Amino acids", scaled(batch.q_AA_list), COLORS["amino_acids"]),
     ], unit)
     add_panel(fig, first + 1, cols, batch.t_points, [
         ("Lactate", scaled(batch.q_Lac_list), COLORS["lactate"]),
@@ -369,6 +374,9 @@ def plot_batch_pH_control(
 ) -> go.Figure:
     """Plot pH, carbon dioxide, osmolality, and base or acid addition.
 
+    The carbon-dioxide panel compares what the culture produces, which is the
+    specific rate times the cell density, with what the gas stream removes.
+
     The base/acid and sodium panels appear only when base or acid was added.
     Otherwise a note says that none was needed.
 
@@ -412,7 +420,12 @@ def plot_batch_pH_control(
     ]
     has_additions = any(v is not None and np.any(np.abs(v) > 1e-12) for _, v, _ in additions)
 
-    titles = ["pH", "Dissolved CO₂", "CO₂ in inlet gas", "Total dissolved carbon", "Osmolality"]
+    production = (np.asarray(batch.q_CO2_list, dtype=float) * y[0]
+                  if has_trace(batch.q_CO2_list) else None)
+    removal = (-np.asarray(batch.CTR_list, dtype=float)
+               if has_trace(batch.CTR_list) else None)
+    titles = ["pH", "Dissolved CO₂", "CO₂ production and removal",
+              "CO₂ in inlet gas", "Total dissolved carbon", "Osmolality"]
     if has_additions:
         titles += ["Base and acid addition", "Sodium added with base"]
     cols = 3
@@ -421,14 +434,18 @@ def plot_batch_pH_control(
               "pH", min_span=0.4, zero_floor=False, fmt=".2f",
               reference=("Setpoint", get_parameter_float(source, "reactor.pH_setpoint")))
     add_panel(fig, 1, cols, t, [("Dissolved CO₂", batch.C_CO2_list, COLORS["co2"])], "mmol/L")
-    add_panel(fig, 2, cols, t, [("Inlet CO₂", 100 * np.asarray(batch.y_CO2_list, dtype=float), COLORS["co2"])],
+    add_panel(fig, 2, cols, t, [
+        ("Production by the culture", production, COLORS["co2"]),
+        ("Removal to the gas (CTR)", removal, COLORS["control"], {"dash": "dot"}),
+    ], "mmol/L/h")
+    add_panel(fig, 3, cols, t, [("Inlet CO₂", 100 * np.asarray(batch.y_CO2_list, dtype=float), COLORS["co2"])],
               "mol%")
-    add_panel(fig, 3, cols, t, [("Total dissolved carbon", y[7], COLORS["co2"])], "mmol/L")
-    add_panel(fig, 4, cols, t, [("Osmolality", batch.osm_list, COLORS["osmolality"])],
+    add_panel(fig, 4, cols, t, [("Total dissolved carbon", y[7], COLORS["co2"])], "mmol/L")
+    add_panel(fig, 5, cols, t, [("Osmolality", batch.osm_list, COLORS["osmolality"])],
               "mOsm/kg", min_span=40, zero_floor=False, fmt=".0f")
     if has_additions:
-        add_panel(fig, 5, cols, t, additions, "1/h")
-        add_panel(fig, 6, cols, t, [("Added Na⁺", y[9], COLORS["base"])], "mmol/L")
+        add_panel(fig, 6, cols, t, additions, "1/h")
+        add_panel(fig, 7, cols, t, [("Added Na⁺", y[9], COLORS["base"])], "mmol/L")
     else:
         add_note(fig, "No base or acid was added in this batch.")
     key = add_phases(fig, get_phases(source, batch))

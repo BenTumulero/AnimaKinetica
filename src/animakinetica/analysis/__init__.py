@@ -24,6 +24,7 @@ from animakinetica.analysis.kinetic_visualization import (
     plot_simulated_IFs,
     plot_kinetic_rates,
     plot_kinetics,
+    plot_model_response_curves,
 )
 
 # Batch-level visualization (state variables: biomass, metabolites, volume, feed)
@@ -46,12 +47,15 @@ from animakinetica.analysis.process_visualization import (
     plot_simulation_cumulative_harvest,
     plot_simulation_cumulative_medium_use,
     plot_simulation_cumulative_base_use,
+    plot_simulation_cumulative_heat,
+    plot_simulation_balances,
     plot_simulation_profiles,
 )
 
 # Stoichiometric visualization (yield coefficient trajectories)
 from animakinetica.analysis.stoichiometric_visualization import (
     plot_stoichiometric_yields,
+    plot_excess_kinetic_rates,
 )
 
 __all__ = [
@@ -67,6 +71,7 @@ __all__ = [
     'plot_simulated_IFs',
     'plot_kinetic_rates',
     'plot_kinetics',
+    'plot_model_response_curves',
     
     # Batch visualization
     'plot_batch_biomass_metabolites',
@@ -83,8 +88,11 @@ __all__ = [
     'plot_simulation_cumulative_harvest',
     'plot_simulation_cumulative_medium_use',
     'plot_simulation_cumulative_base_use',
+    'plot_simulation_cumulative_heat',
+    'plot_simulation_balances',
     'plot_simulation_profiles',
 
     # Stoichiometric visualization
     'plot_stoichiometric_yields',
+    'plot_excess_kinetic_rates',
 ]

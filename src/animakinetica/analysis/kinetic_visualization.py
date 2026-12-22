@@ -42,6 +42,8 @@ from typing import Optional, Dict, Tuple, Union, TYPE_CHECKING
 
 from animakinetica.analysis._plot_style import (
     COLORS,
+    MUTED,
+    add_range_visited,
     add_panel,
     add_phases,
     finish,
@@ -64,7 +66,7 @@ if TYPE_CHECKING:
 from animakinetica.models.kinetics import KineticModel
 
 # Module metadata
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "plot_inhibition_profiles",
@@ -74,7 +76,213 @@ __all__ = [
     "plot_simulated_IFs",
     "plot_kinetic_rates",
     "plot_kinetics",
+    "plot_model_response_curves",
 ]
+
+
+def _response_model(source) -> KineticModel:
+    """Return a kinetic model for the response curves of ``source``.
+
+    A simulation carries its own model. Results carry only the parameters, so
+    a model is rebuilt from them; the curves need the kinetic constants alone.
+    """
+    model = getattr(source, "kinetic_model", None)
+    if model is not None:
+        return model
+
+    from animakinetica.models.kinetics import Kinetics, create_kinetic_model
+    from animakinetica.models.stoichiometry import StoichiometricModel, StoichiometryMode
+
+    parameters = getattr(getattr(source, "data", source), "parameters", None)
+    if parameters is None:
+        raise ValueError(
+            "Response curves need the simulation parameters. Export the "
+            "result with include_parameters=True."
+        )
+    try:
+        stoichiometry = StoichiometricModel(parameters, mode=StoichiometryMode.CONSTANT)
+    except (AttributeError, TypeError, ValueError):
+        # Excess parameter sets carry no catabolic reaction.
+        stoichiometry = StoichiometricModel(parameters, mode=StoichiometryMode.EXCESS_COUPLED)
+    return create_kinetic_model(Kinetics.STOICHIOMETRIC, parameters, stoichiometry)
+
+
+def _nutrient_curves(model: KineticModel, n_points: int, visited):
+    """Return the Monod response of each nutrient, with its K value.
+
+    A nutrient is usually held far above its half-saturation constant, so the
+    curve covers the concentrations the batch reached as well. It then spans
+    several orders of magnitude and the panel switches to a logarithmic axis.
+    """
+    baseline = dict(C_Glc=25.0, C_Gln=4.0, C_AA=100.0, C_O2=0.2)
+    for name, key, factor, color, state in (
+        ("Glucose", "C_Glc", "NF_glucose", "glucose", 1),
+        ("Glutamine", "C_Gln", "NF_glutamine", "glutamine", 2),
+        ("Amino acids", "C_AA", "NF_AA", "amino_acids", 10),
+        ("O₂", "C_O2", "NF_O2", "oxygen", 6),
+    ):
+        half_saturation = {"C_Glc": model.K_Glc, "C_Gln": model.K_Gln,
+                           "C_AA": model.K_AA, "C_O2": model.K_O2}[key]
+        reached = visited(state)
+        highest = max(5 * half_saturation, 1.05 * (reached[1] if reached else 0.0))
+        logarithmic = highest > 50 * half_saturation
+        values = (np.geomspace(half_saturation / 10, highest, n_points) if logarithmic
+                  else np.linspace(0.0, highest, n_points))
+        factors = np.array([
+            model.calculate_nutrient_factors(**{**baseline, key: value})[factor]
+            for value in values
+        ])
+        yield (f"{name}: nutrient factor", values, factors, "mmol/L", color,
+               ("K", half_saturation), state, logarithmic)
+
+
+def _inhibition_curves(model: KineticModel, n_points: int):
+    """Return the inhibition response of each inhibitor, with its IC value."""
+    baseline = dict(C_Lac=0.0, C_Amm=0.0, C_O2=0.2, C_CO2=10.0,
+                    Osm=model.Osm_baseline_inhibition)
+
+    def selected_ic(inhibition_model, ic50, ic100):
+        if inhibition_model in ("linear", "power_decay"):
+            return ("IC100", ic100)
+        if inhibition_model in ("exponential", "hyperbolic"):
+            return ("IC50", ic50)
+        return None
+
+    entries = [
+        ("Lactate", "C_Lac", "IF_lactate", "lactate", 3, model.IC100_Lac,
+         selected_ic(model.inhibition_model_Lac, model.IC50_Lac, model.IC100_Lac)),
+        ("Ammonia", "C_Amm", "IF_ammonia", "ammonia", 4, model.IC100_Amm,
+         selected_ic(model.inhibition_model_Amm, model.IC50_Amm, model.IC100_Amm)),
+        ("O₂", "C_O2", "IF_O2", "oxygen", 6, 3 * model.IC50_O2,
+         ("IC50", model.IC50_O2)),
+        ("CO₂", "C_CO2", "IF_CO2", "co2", None, model.IC100_CO2,
+         ("IC100", model.IC100_CO2)),
+    ]
+    for name, key, factor, color, state, highest, marker in entries:
+        values = np.linspace(0.0, float(highest), n_points)
+        factors = np.array([
+            model.calculate_inhibition_factors(**{**baseline, key: value})[factor]
+            for value in values
+        ])
+        yield (f"{name}: inhibition factor", values, factors, "mmol/L", color,
+               marker, state, False)
+
+    # Osmolality inhibits above and below its baseline.
+    baseline_osm = model.Osm_baseline_inhibition
+    span = model.IC100_Osm_effective
+    values = np.linspace(max(0.0, baseline_osm - span), baseline_osm + span, n_points)
+    factors = np.array([
+        model.calculate_inhibition_factors(**{**baseline, "Osm": value})["IF_osmolality"]
+        for value in values
+    ])
+    marker = selected_ic(model.inhibition_model_Osm, model.IC50_Osm_effective, span)
+    if marker is not None and marker[1] is not None:
+        marker = (marker[0], baseline_osm + marker[1])
+    yield ("Osmolality: inhibition factor", values, factors, "mOsm/kg",
+           "osmolality", marker, "osmolality", False)
+
+
+def plot_model_response_curves(
+    source: Union['CellCultureSimulation', 'SimulationData', 'BatchData'],
+    batch_number: int = 1,
+    n_points: int = 200,
+    layout_kwargs: Optional[Dict] = None
+) -> go.Figure:
+    """Plot how every nutrient and inhibitor acts on growth in this model.
+
+    Each panel varies one compound and holds the others at a reference value,
+    so the panels show the model itself rather than the simulated trajectory.
+    The shaded band is the range the selected batch visited, which tells
+    whether the culture ever reached the part of the curve where the compound
+    starts to act. A dashed line marks the half-saturation constant of a
+    nutrient or the inhibitory concentration of an inhibitor. A nutrient panel
+    switches to a logarithmic axis when the batch stayed far above that
+    constant, because the response would otherwise be a vertical step.
+
+    The amino-acid constant is hard-coded at 1e-6 mmol/L, so that factor only
+    acts at depletion.
+
+    Parameters
+    ----------
+    source : CellCultureSimulation, SimulationData, or BatchData
+        Result source. A simulation uses its own kinetic model; results carry
+        the parameters, from which the model is rebuilt. Bands need stored
+        trajectories.
+    batch_number : int, default=1
+        One-based batch whose visited range is shaded. Ignored when ``source``
+        is a ``BatchData`` instance.
+    n_points : int, default=200
+        Number of points evaluated per curve.
+    layout_kwargs : dict, optional
+        Keyword arguments that override the default Plotly layout.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Figure with one panel per nutrient and inhibitor.
+
+    Raises
+    ------
+    ValueError
+        If no kinetic model can be built from ``source``.
+
+    Examples
+    --------
+    >>> fig = plot_model_response_curves(simulation, batch_number=1)
+    >>> fig.show()
+    """
+    model = _response_model(source)
+    batch = get_batch_data(source, batch_number)
+
+    def visited(state):
+        return _visited_range(batch, state)
+
+    curves = [*_nutrient_curves(model, n_points, visited),
+              *_inhibition_curves(model, n_points)]
+    cols = 4
+    fig = panel_grid([title for title, *_ in curves], cols)
+    for index, (title, values, factors, unit, color, marker, state, logarithmic) in enumerate(curves):
+        row, col = index // cols + 1, index % cols + 1
+        name = title.split(":")[0]
+        add_panel(fig, index, cols, values, [(name, factors, COLORS[color])],
+                  "Factor (1 = no effect)", y_range=[0, 1.08], x_title=unit)
+        if logarithmic:
+            fig.update_xaxes(type="log", row=row, col=col)
+        if marker is not None and marker[1] is not None:
+            position = float(marker[1])
+            fig.add_vline(x=position, row=row, col=col,
+                          line=dict(color=MUTED, width=1, dash="dash"))
+            # Unlike shapes, annotations on a log axis are placed in decades.
+            fig.add_annotation(
+                x=np.log10(position) if logarithmic else position, y=1.06,
+                text=marker[0], showarrow=False, xanchor="right",
+                font=dict(size=11, color=MUTED), row=row, col=col,
+            )
+        reached = visited(state)
+        if reached is not None:
+            low = max(reached[0], float(values[0])) if logarithmic else reached[0]
+            add_range_visited(fig, index, cols, low, reached[1])
+
+    title = "Response curves of the kinetic model"
+    subtitle = ""
+    if batch is not None:
+        title = f"Batch {batch.batch_number}: response curves of the kinetic model"
+        subtitle = "Shaded: the range this batch visited (a thick line if held constant)"
+    return finish(fig, title, subtitle, layout_kwargs)
+
+
+def _visited_range(batch, state) -> Optional[Tuple[float, float]]:
+    """Return the lowest and highest value a batch reached for one compound."""
+    if batch is None or state is None:
+        return None
+    if state == "osmolality":
+        values = batch.osm_list
+    else:
+        values = batch.y_points[state]
+    if values is None or np.size(values) == 0:
+        return None
+    values = np.asarray(values, dtype=float)
+    return float(np.nanmin(values)), float(np.nanmax(values))
 
 
 def plot_inhibition_profiles(

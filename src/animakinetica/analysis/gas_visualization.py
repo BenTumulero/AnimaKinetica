@@ -4,8 +4,9 @@ This module provides Plotly figures for the gas-control histories stored in
 :class:`~animakinetica.core.simulation_data.BatchData` and for gas use
 integrated across batches in
 :class:`~animakinetica.core.simulation_data.SimulationData`. The batch-level
-figure includes dissolved oxygen (DO), agitation speed, gas flow, inlet oxygen
-mole fraction, power input per liquid volume, and superficial gas velocity.
+figure includes dissolved oxygen (DO), oxygen transfer against the demand of
+the culture, kLa, agitation speed, gas flow, inlet oxygen mole fraction, power
+input per liquid volume, superficial gas velocity, and heat production.
 
 Detailed gas-control histories are available only when the simulation was run
 with ``store_batches=True``. Gas flow is reported in vvh (gas volume per
@@ -39,7 +40,7 @@ else:
     from animakinetica.core.simulation_data import BatchData
 
 # Module metadata
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "plot_batch_gas_transfer",
@@ -52,12 +53,11 @@ def plot_batch_gas_transfer(
     batch_number: int = 1,
     layout_kwargs: Optional[Dict] = None
 ) -> go.Figure:
-    """Plot gas-transfer and hydrodynamic profiles for one logical batch.
+    """Plot oxygen supply, mixing, and heat production for one logical batch.
 
-    The returned figure has six panels for dissolved oxygen, agitation speed,
-    gas flow, inlet oxygen mole fraction, power input per liquid volume, and
-    superficial gas velocity. The power-input and superficial-velocity panels
-    are left empty when their optional histories are not present.
+    The oxygen-transfer panel compares the transfer rate with the demand of the
+    culture, which is the specific uptake rate times the cell density. Panels
+    whose traces were not stored are left out.
 
     Parameters
     ----------
@@ -76,7 +76,7 @@ def plot_batch_gas_transfer(
     Returns
     -------
     plotly.graph_objects.Figure
-        Interactive six-panel gas-transfer and hydrodynamic figure.
+        Figure with up to nine panels of oxygen, mixing, and heat profiles.
 
     Raises
     ------
@@ -89,10 +89,10 @@ def plot_batch_gas_transfer(
     Notes
     -----
     Gas-control histories are not retained for simulations run with
-    ``store_batches=False``. Units are mmol/L for DO, rpm for agitation,
-    vvh for gas flow, W/m³ for power input per volume, and m/s for superficial
-    gas velocity, converted to mm/s in the figure. O₂ in the inlet gas is
-    shown in mol%.
+    ``store_batches=False``. Units are mmol/L for DO, mmol/L/h for oxygen
+    transfer, 1/h for kLa, rpm for agitation, vvh for gas flow, W/m³ for power
+    input per volume, and kJ/L/h for heat. Superficial gas velocity is stored
+    in m/s and shown in mm/s; O₂ in the inlet gas is shown in mol%.
 
     Examples
     --------
@@ -111,23 +111,37 @@ def plot_batch_gas_transfer(
 
     t = np.asarray(batch.t_points, dtype=float)
     velocity = None if batch.v_s_list is None else 1000 * np.asarray(batch.v_s_list, dtype=float)
-    cols = 3
-    fig = panel_grid((
-        "Dissolved oxygen", "Stirring speed", "Power input",
-        "Gas flow rate", "O₂ in inlet gas", "Superficial gas velocity",
-    ), cols)
+    density = np.asarray(batch.y_points[0], dtype=float)
+    demand = None if not has_trace(batch.q_O2_list) else density * np.asarray(batch.q_O2_list, dtype=float)
     control = COLORS["control"]
     setpoint = get_parameter_float(source, "reactor.DO_setpoint")
-    add_panel(fig, 0, cols, t, [("Dissolved O₂", batch.y_points[6], COLORS["oxygen"])],
-              "mmol/L", min_span=2 * (setpoint or 0), reference=("Setpoint", setpoint))
-    add_panel(fig, 1, cols, t, [("Stirring speed", batch.N_list, control)], "rpm")
-    add_panel(fig, 2, cols, t, [("Power input", batch.P_over_V_list, control)], "W/m³")
-    add_panel(fig, 3, cols, t, [("Gas flow", batch.Fg_list, control)], "L gas/L/h")
-    add_panel(fig, 4, cols, t, [("Inlet O₂", 100 * np.asarray(batch.y_O2_list, dtype=float), COLORS["oxygen"])],
-              "mol%")
-    add_panel(fig, 5, cols, t, [("Gas velocity", velocity, control)], "mm/s")
+
+    # (title, series, unit, further arguments)
+    panels = [
+        ("Dissolved oxygen", [("Dissolved O₂", batch.y_points[6], COLORS["oxygen"])],
+         "mmol/L", dict(min_span=2 * (setpoint or 0), reference=("Setpoint", setpoint))),
+        ("Oxygen transfer and demand", [
+            ("Transfer (OTR)", batch.OTR_list, control),
+            ("Demand of the culture", demand, COLORS["oxygen"], {"dash": "dot"}),
+        ], "mmol/L/h", {}),
+        ("Transfer coefficient kLa", [("kLa", batch.kLa_list, control)], "1/h", {}),
+        ("Stirring speed", [("Stirring speed", batch.N_list, control)], "rpm", {}),
+        ("Power input", [("Power input", batch.P_over_V_list, control)], "W/m³", {}),
+        ("Gas flow rate", [("Gas flow", batch.Fg_list, control)], "L gas/L/h", {}),
+        ("O₂ in inlet gas",
+         [("Inlet O₂", 100 * np.asarray(batch.y_O2_list, dtype=float), COLORS["oxygen"])],
+         "mol%", {}),
+        ("Superficial gas velocity", [("Gas velocity", velocity, control)], "mm/s", {}),
+        ("Heat production", [("Heat", batch.heat_rate_list, COLORS["heat"])], "kJ/L/h", {}),
+    ]
+    panels = [p for p in panels if any(has_trace(values) for _, values, *_ in p[1])]
+
+    cols = 3
+    fig = panel_grid([title for title, *_ in panels], cols)
+    for i, (_, series, unit, options) in enumerate(panels):
+        add_panel(fig, i, cols, t, series, unit, **options)
     key = add_phases(fig, get_phases(source, batch))
-    return finish(fig, f"Batch {batch.batch_number}: oxygen and mixing", key, layout_kwargs)
+    return finish(fig, f"Batch {batch.batch_number}: oxygen, mixing and heat", key, layout_kwargs)
 
 
 def plot_simulation_cumulative_gas_use(

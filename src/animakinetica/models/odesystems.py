@@ -85,6 +85,13 @@ class OperatingMode(Enum):
         return mode_abbr.get(self, self.value)
 
 # Abstract base class for ODE systems
+# Components of the excess kinetic model, recorded as ``<name>_list`` in
+# mmol/cell/h. Other kinetic models do not set them and record zeros.
+_UPTAKE_SPLIT_TERMS = (
+    "q_Glc_ana", "q_Glc_cat_lim", "q_Glc_exc", "q_Gln_exc", "q_Lac_lim", "q_Lac_exc",
+)
+
+
 class ODESystem(ABC):
     """Abstract base class for operating-mode ODE systems.
 
@@ -166,6 +173,7 @@ class ODESystem(ABC):
         self._NF_glutamine_log: List[float] = [] # All glutamine nutrient factor values
         self._NF_AA_log: List[float] = []      # All amino-acid nutrient factor values
         self._NF_O2_log: List[float] = []      # All O2 nutrient factor values
+        self._split_logs = {name: [] for name in _UPTAKE_SPLIT_TERMS}
         self._NF_log: List[float] = []         # All combined nutrient factor values
         self._IF_O2_log: List[float] = []      # All O2 inhibition factor values
         self._IF_CO2_log: List[float] = []     # All CO2 inhibition factor values
@@ -214,6 +222,8 @@ class ODESystem(ABC):
         self.NF_glutamine_list: np.ndarray = np.array([]) # Glutamine nutrient factor
         self.NF_AA_list: np.ndarray = np.array([])    # Amino-acid nutrient factor
         self.NF_O2_list: np.ndarray = np.array([])    # O2 nutrient factor
+        for name in _UPTAKE_SPLIT_TERMS:
+            setattr(self, f"{name}_list", np.array([]))
         self.NF_list: np.ndarray = np.array([])       # Combined nutrient factor
         self.IF_O2_list: np.ndarray = np.array([])    # O2 inhibition factor
         self.IF_CO2_list: np.ndarray = np.array([])   # CO2 inhibition factor
@@ -332,6 +342,8 @@ class ODESystem(ABC):
             self._NF_glutamine_log.pop()
             self._NF_AA_log.pop()
             self._NF_O2_log.pop()
+            for values in self._split_logs.values():
+                values.pop()
             self._NF_log.pop()
             self._IF_O2_log.pop()
             self._IF_CO2_log.pop()
@@ -448,6 +460,8 @@ class ODESystem(ABC):
         self._NF_glutamine_log.append(self.kinetic_model.NF_glutamine_current)
         self._NF_AA_log.append(self.kinetic_model.NF_AA_current)
         self._NF_O2_log.append(self.kinetic_model.NF_O2_current)
+        for name, values in self._split_logs.items():
+            values.append(getattr(self.kinetic_model, f"{name}_current", 0.0))
         self._NF_log.append(self.kinetic_model.NF_current)
         self._IF_O2_log.append(self.kinetic_model.IF_O2_current)
         self._IF_CO2_log.append(self.kinetic_model.IF_CO2_current)
@@ -533,6 +547,8 @@ class ODESystem(ABC):
         self.NF_glutamine_list = np.interp(t_solution, t_log_arr, self._NF_glutamine_log)
         self.NF_AA_list = np.interp(t_solution, t_log_arr, self._NF_AA_log)
         self.NF_O2_list = np.interp(t_solution, t_log_arr, self._NF_O2_log)
+        for name, values in self._split_logs.items():
+            setattr(self, f"{name}_list", np.interp(t_solution, t_log_arr, values))
         self.NF_list = np.interp(t_solution, t_log_arr, self._NF_log)
         self.IF_O2_list = np.interp(t_solution, t_log_arr, self._IF_O2_log)
         self.IF_CO2_list = np.interp(t_solution, t_log_arr, self._IF_CO2_log)
@@ -613,6 +629,8 @@ class ODESystem(ABC):
         self._NF_glutamine_log.clear()
         self._NF_AA_log.clear()
         self._NF_O2_log.clear()
+        for values in self._split_logs.values():
+            values.clear()
         self._NF_log.clear()
         self._IF_O2_log.clear()
         self._IF_CO2_log.clear()
@@ -660,6 +678,8 @@ class ODESystem(ABC):
         self.NF_glutamine_list = np.array([])
         self.NF_AA_list = np.array([])
         self.NF_O2_list = np.array([])
+        for name in _UPTAKE_SPLIT_TERMS:
+            setattr(self, f"{name}_list", np.array([]))
         self.NF_list = np.array([])
         self.IF_O2_list = np.array([])
         self.IF_CO2_list = np.array([])

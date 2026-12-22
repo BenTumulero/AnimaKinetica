@@ -189,6 +189,9 @@ class CellCultureSimulation:
         **kwargs
             Kinetic-model options, such as inhibition-model selections.
         """
+        # Reject impossible values here: every route of setting them ends up here.
+        parameters.validate()
+
         # Apply mode-specific parameter defaults before any dependent models cache values.
         self.parameters = parameters.create_mode_adjusted_copy(operating_mode)
         

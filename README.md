@@ -477,16 +477,22 @@ data.plot_gas_transfer(batch_number=1).show()
 data.plot_pH_control(batch_number=1).show()
 data.plot_kinetics(batch_number=1).show()
 data.plot_stoichiometric_yields(batch_number=1).show()
+data.plot_response_curves(batch_number=1).show()
+data.plot_excess_kinetic_rates(batch_number=1).show()  # Kinetics.EXCESS only
 
 data.plot_cumulative_harvest(max_batches=5).show()
 data.plot_cumulative_medium_use(max_batches=5).show()
 data.plot_cumulative_base_use(max_batches=5).show()
 data.plot_cumulative_gas_use(max_batches=5).show()
+data.plot_cumulative_heat(max_batches=5).show()
+data.plot_balances(max_batches=5).show()
 ```
+
+`plot_response_curves` shades the range each batch visited on the curves of the kinetic model. `plot_excess_kinetic_rates` shows the empirical excess-kinetics rates that set the catabolic yield ratios; they need not add up to the uptake rates the model used.
 
 `SimulationData.plot_all(individual_batch=1, max_batches_to_plot=5)` returns the standard collection of available batch-level and campaign-level figures. `BatchData` also exposes direct batch plotting shortcuts, for example `batch.plot_kinetic_rates()`.
 
-Detailed controller and kinetic figures require `performance_mode=False` and stored batches. Plots can also be imported directly from `animakinetica.analysis` when a functional rather than object-oriented interface is preferred.
+Detailed controller and kinetic figures require stored batches (`store_batches=True`). Plots can also be imported directly from `animakinetica.analysis` when a functional rather than object-oriented interface is preferred.
 
 ## Optimization and sensitivity analysis
 

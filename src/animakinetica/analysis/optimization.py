@@ -18,7 +18,7 @@ through configured engineering desirability functions.
 import multiprocessing
 import os
 from pathlib import Path
-from typing import Optional, Union, Dict, Any, List
+from typing import Optional, Union, Dict, Any, List, Callable
 from scipy.optimize import differential_evolution
 from animakinetica.core.simulation import CellCultureSimulation, CONTINUOUS_MODES
 from animakinetica.core.parameters import ParameterIO
@@ -353,6 +353,7 @@ class OptimizationManager:
                           popsize: Optional[int] = None,
                           tol: Optional[float] = None,
                           polish: bool = True,
+                          callback: Optional[Callable] = None,
                           ):
         """Optimize configured parameters with differential evolution.
 
@@ -422,6 +423,9 @@ class OptimizationManager:
         tol : float, optional
             Relative convergence tolerance. Defaults to 0.1 with
             ``performance_mode=True`` and 0.01 otherwise.
+        callback : callable, optional
+            Passed to SciPy's ``differential_evolution``; called after each
+            generation, for example to report progress.
         polish : bool, default True
             Refine the best candidate with a local gradient-based search after
             differential evolution. SciPy keeps the refined point only if it is
@@ -651,6 +655,7 @@ class OptimizationManager:
             workers=effective_workers,
             updating='deferred' if effective_workers != 1 else 'immediate',  # Automatically changes to deferred when using muliprocessing
             x0=baseline_vector if seed_baseline else None,
+            callback=callback,
         )
 
         if not np.isfinite(result.fun):
