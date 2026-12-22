@@ -223,6 +223,7 @@ class STRCascadeControllerModel(GasControllerModel):
         self.P_ex_N = self.density * self.power_number * np.power(self.d_impeller, 5) # Pre-calculate part of power expression for performance
 
         # Pre-calculate kLa boundaries for cascade control and set initial kLa
+        self._calculate_klO2a_boundary_ratios()  # Volume-independent, so only needed once
         self._calculate_klO2a_boundaries()  # Pre-calculate kLa at boundary conditions
         self.klO2a_current = self.klO2a_at_min_N_min_Fg
 
@@ -230,23 +231,42 @@ class STRCascadeControllerModel(GasControllerModel):
         self._update_saturation_concentrations() # Update saturation concentrations based on initial P_avg and y_O2 boundaries
         self._update_hydrodynamics()
 
+    def _calculate_klO2a_boundary_ratios(self):
+        """Calculate boundary ``kLa`` values relative to maximum N and Fg.
+
+        The van 't Riet correlation is a product of powers of N, Fg, and V, so
+        the volume cancels in the ratio between two boundaries. The maximum is
+        the reference because the minimum limits may be zero.
+
+        Returns
+        -------
+        None
+            Updates the three ``_klO2a_ratio_*`` attributes in place.
+        """
+        klO2a_max = self._calculate_klO2a_from_correlation(self.N_max, self.Fg_max)
+        self._klO2a_ratio_min_N_min_Fg = self._calculate_klO2a_from_correlation(
+            self.N_min, self.Fg_min) / klO2a_max
+        self._klO2a_ratio_max_N_min_Fg = self._calculate_klO2a_from_correlation(
+            self.N_max, self.Fg_min) / klO2a_max
+        self._klO2a_ratio_min_N_max_Fg = self._calculate_klO2a_from_correlation(
+            self.N_min, self.Fg_max) / klO2a_max
+
     def _calculate_klO2a_boundaries(self):
         """Calculate cascade-boundary oxygen ``kLa`` values for current volume.
+
+        The correlation is evaluated once, at maximum N and Fg. The other
+        boundaries follow from their fixed ratios to that value.
 
         Returns
         -------
         None
             Updates the four ``klO2a_at_*`` boundary attributes in place.
         """
-        self.klO2a_at_min_N_min_Fg = self._calculate_klO2a_from_correlation(
-            self.N_min, self.Fg_min)
-        self.klO2a_at_max_N_max_Fg = self._calculate_klO2a_from_correlation(
-            self.N_max, self.Fg_max)
-        self.klO2a_at_max_N_min_Fg = self._calculate_klO2a_from_correlation(
-            self.N_max, self.Fg_min)
-        self.klO2a_at_min_N_max_Fg = self._calculate_klO2a_from_correlation(
-            self.N_min, self.Fg_max)
-
+        klO2a_max = self._calculate_klO2a_from_correlation(self.N_max, self.Fg_max)
+        self.klO2a_at_max_N_max_Fg = klO2a_max
+        self.klO2a_at_min_N_min_Fg = klO2a_max * self._klO2a_ratio_min_N_min_Fg
+        self.klO2a_at_max_N_min_Fg = klO2a_max * self._klO2a_ratio_max_N_min_Fg
+        self.klO2a_at_min_N_max_Fg = klO2a_max * self._klO2a_ratio_min_N_max_Fg
 
     def _update_saturation_concentrations(self):
         """Update oxygen saturation concentrations at current pressure.
