@@ -132,6 +132,11 @@ def timing_decorator(func):
         return result
     return wrapper
 
+# Largest solver step [h] when batches are stored, and for summary-only runs.
+_MAX_STEP_STORED_H = 1.0
+_MAX_STEP_SUMMARY_H = 4.0
+
+
 class CellCultureSimulation:
     """Configure, run, serialize, and analyze cell-culture simulations.
 
@@ -956,6 +961,11 @@ class CellCultureSimulation:
         scipy.integrate.OdeResult
             Adaptive integration result.
         """
+        # Every step is logged, and the logged rates are integrated with the
+        # trapezoidal rule. Runs that keep their batches use short steps for
+        # smooth traces; summary-only runs (optimization, sensitivity) can use
+        # longer ones. The solver still takes smaller steps where accuracy needs it.
+        max_step = _MAX_STEP_STORED_H if self.active_ODE.log_details else _MAX_STEP_SUMMARY_H
         return solve_ivp(
             fun=self.active_ODE.rhs,
             t_span=(0, t_limit if t_limit is not None else self.max_culture_age),
@@ -966,7 +976,7 @@ class CellCultureSimulation:
             method=self.solver_method,
             rtol=self.rtol,
             atol=self.atol,
-            max_step=1 # every step is logged. This prevents large errors in trapezoidal integration of the logged rates. The ODE solver will still choose smaller steps if needed for accuracy.
+            max_step=max_step,
         )
 
     def _has_invalid_initial_pH(self, init_conds: list[float]) -> bool:

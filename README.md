@@ -522,7 +522,7 @@ optimizer.save_opt_parameters(
 )
 ```
 
-Optimization candidates are evaluated as temporary simulations. Failed integrations, invalid objective values, and hard operational validity violations receive penalties. The optimizer uses internally selected population and iteration settings according to `performance_mode`; `maxiter` and `popsize` are not arguments to `optimize_parameters()`.
+Optimization candidates are evaluated as temporary simulations. Failed integrations, invalid objective values, and hard operational validity violations receive penalties. `optimize_parameters()` accepts `maxiter`, `popsize`, and `tol` to set the search budget. When omitted, they follow the baseline's `performance_mode`: a small budget for `True`, a larger one for `False`.
 
 On Windows, use the usual `if __name__ == "__main__":` guard when invoking parallel optimization from a script. `workers=-1` requests available CPUs; unsafe nested multiprocessing contexts fall back to serial evaluation.
 

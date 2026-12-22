@@ -349,6 +349,9 @@ class OptimizationManager:
                           debug_rejections: bool = False,
                           evaluate_baseline: bool = True,
                           seed_baseline: bool = False,
+                          maxiter: Optional[int] = None,
+                          popsize: Optional[int] = None,
+                          tol: Optional[float] = None,
                           ):
         """Optimize configured parameters with differential evolution.
 
@@ -406,6 +409,18 @@ class OptimizationManager:
         seed_baseline : bool, default False
             Supply the baseline vector as SciPy's ``x0``. It must lie within
             all configured bounds.
+        maxiter : int, optional
+            Maximum number of differential-evolution generations. Defaults to
+            10 when the baseline simulation uses ``performance_mode=True`` and
+            35 otherwise.
+        popsize : int, optional
+            SciPy population multiplier; each generation evaluates about
+            ``popsize * n_parameters`` candidates. Defaults to
+            ``min(3 * n_parameters, 15)`` with ``performance_mode=True`` and
+            ``min(5 * n_parameters, 50)`` otherwise.
+        tol : float, optional
+            Relative convergence tolerance. Defaults to 0.1 with
+            ``performance_mode=True`` and 0.01 otherwise.
 
         Returns
         -------
@@ -585,16 +600,16 @@ class OptimizationManager:
         if verbose:
             print("Running differential evolution...")
         
-        if self.baseline_simulation.performance_mode == True:
-            maxiter = 10
-            popsize = np.minimum(3 * len(self.opt_config), 15)  # Rule of thumb is to scale the population size with number of parameters
-            atol = 0
-            tol = 0.1
+        # Search budget: explicit arguments win. The defaults follow the baseline's
+        # performance_mode, and scale the population with the number of parameters.
+        n_parameters = len(self.opt_config)
+        if self.baseline_simulation.performance_mode:
+            default_maxiter, default_popsize, default_tol = 10, min(3 * n_parameters, 15), 0.1
         else:
-            maxiter = 35
-            popsize = np.minimum(5 * len(self.opt_config), 50)  # Larger population for non-performance mode
-            atol = 0
-            tol = 0.01
+            default_maxiter, default_popsize, default_tol = 35, min(5 * n_parameters, 50), 0.01
+        maxiter = default_maxiter if maxiter is None else maxiter
+        popsize = default_popsize if popsize is None else popsize
+        tol = default_tol if tol is None else tol
 
         # Persist run provenance for downstream consumers (e.g. the dashboard).
         # The scipy result object itself carries no timestamps or settings.
@@ -626,7 +641,6 @@ class OptimizationManager:
             disp=verbose,
             polish=True,
             mutation=(0.5, 1.5),
-            # atol=atol,
             tol=tol,
             workers=effective_workers,
             updating='deferred' if effective_workers != 1 else 'immediate',  # Automatically changes to deferred when using muliprocessing
@@ -929,6 +943,26 @@ class OptimizationManager:
         optimized_sim.optimization_manager = self  # Link back to optimization manager for reference
 
         return optimized_sim
+
+# Candidate evaluations between forced garbage collections in one process.
+_GC_INTERVAL = 50
+_evaluations_since_gc = 0
+
+
+def _collect_garbage_periodically() -> None:
+    """Run a full garbage collection once every ``_GC_INTERVAL`` evaluations.
+
+    This limits memory growth in long-lived multiprocessing workers without
+    paying for a full collection on every candidate. The counter is kept per
+    process, because SciPy pickles the objective function again for each batch
+    of work and would reset a counter stored on the instance.
+    """
+    global _evaluations_since_gc
+    _evaluations_since_gc += 1
+    if _evaluations_since_gc >= _GC_INTERVAL:
+        _evaluations_since_gc = 0
+        gc.collect()
+
 
 class ObjectiveFunction:
     """Evaluate one candidate parameter vector for differential evolution.
@@ -1944,10 +1978,7 @@ class ObjectiveFunction:
             return -weighted_sum
         
         finally:
-            # Force garbage collection to reclaim memory in long-lived
-            # multiprocessing Pool workers (prevents gradual RSS growth
-            # from heap fragmentation over thousands of evaluations).
-            gc.collect()
+            _collect_garbage_periodically()
     
     def _bounds_check(self, opt_params_dict):
         """Apply inexpensive consistency and washout checks before simulation.
@@ -2021,4 +2052,4 @@ class ObjectiveFunction:
             if (D_2 * cell_loss_frac + B) >= 0.9 * mu_max:
                 return True  # Highest dilution step causes washout
 
-        return False
+        return False
