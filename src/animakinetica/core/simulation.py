@@ -509,6 +509,7 @@ class CellCultureSimulation:
         heat_generated_array = np.zeros(n_points)
         harvest_volume_array = np.zeros(n_points)
         cells_net_array = np.zeros(n_points)
+        cells_harvested_array = np.zeros(n_points)
         cells_lost_array = np.zeros(n_points)  # Biomass leaving the boundary as non-harvested loss (e.g. perfusion separator leak)
 
         # Get the OTR, CTR, q_H2O, and heat_rate lists from the ODE system if they exist and have the expected length; otherwise use zero arrays. This allows the cumulative trapezoidal integration to proceed without errors even if these lists are not defined for the current kinetic model or operating mode. 
@@ -746,6 +747,7 @@ class CellCultureSimulation:
 
         # Calculate net production/consumption. Convention: production positive,
         # consumption negative.  All arrays use net = out − in.
+        cells_harvested_array[:] = cells_out_array - cells_lost_array
         cells_net_array[:] = cells_out_array - cells_in_array
         glucose_net_array[:] = glucose_out_array - glucose_in_array
         glutamine_net_array[:] = glutamine_out_array - glutamine_in_array
@@ -789,6 +791,7 @@ class CellCultureSimulation:
             cells_in_array,
             cells_out_array,
             cells_net_array,
+            cells_harvested_array,
             cells_lost_array
         )
 
@@ -867,7 +870,7 @@ class CellCultureSimulation:
             oxygen_in, oxygen_out, oxygen_net,
             CT_in, CT_out, CT_net,
             water_produced, heat_generated,
-            cells_in, cells_out, cells_net, cells_lost) = self._calculate_medium_and_nutrient_use(
+            cells_in, cells_out, cells_net, cells_harvested, cells_lost) = self._calculate_medium_and_nutrient_use(
             sol, is_final_phase=is_final_phase, include_initial_charge=include_initial_charge,
         )
         cumulative_arrays = {
@@ -904,6 +907,7 @@ class CellCultureSimulation:
             'cells_in':       cells_in,
             'cells_out':      cells_out,
             'cells_net':      cells_net,
+            'cells_harvested': cells_harvested,
             'cells_lost':     cells_lost,
         }
 
@@ -1778,7 +1782,7 @@ class CellCultureSimulation:
         total_cells_out  = totals['total_cells_out']  # Total biomass crossing the boundary (harvested + lost)
         total_cells_net = totals['total_cells_net']  # Net biomass: positive = produced
         total_cells_lost = totals.get('total_cells_lost', 0.0)  # Non-harvested biomass loss (e.g. perfusion separator leak)
-        total_cells_harvested = total_cells_out - total_cells_lost  # Productive harvested biomass used for KPIs
+        total_cells_harvested = totals['total_cells_harvested']  # Productive harvested biomass used for KPIs
         total_cultivation_time = totals['total_cultivation_time']
         total_medium_in       = totals['total_medium_in']
         total_base_in         = totals['total_base_in']

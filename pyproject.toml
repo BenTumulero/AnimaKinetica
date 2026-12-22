@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "animakinetica"
-version = "1.0.0"
+dynamic = ["version"]
 description = "Animal-cell-culture bioprocess simulation framework"
 readme = "README.md"
 license = "MIT"
@@ -23,9 +23,18 @@ dependencies = [
     "xlsxwriter",
 ]
 
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "openpyxl",
+]
+
 [tool.setuptools]
 package-dir = { "" = "src" }
 include-package-data = true
+
+[tool.setuptools.dynamic]
+version = { attr = "animakinetica.__version__" }
 
 [tool.setuptools.package-data]
 "animakinetica" = [
@@ -34,6 +43,9 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
 
 [project.urls]
 Homepage = "https://github.com/BenTumulero/AnimaKinetica"

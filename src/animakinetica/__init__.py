@@ -6,7 +6,7 @@ and visualization APIs from :mod:`animakinetica.analysis`,
 :mod:`animakinetica.core`, or :mod:`animakinetica.models`.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.1"
 
 
 from animakinetica.core.simulation import CellCultureSimulation

@@ -27,6 +27,7 @@ from typing import Optional, Dict, List, Any, Union
 from dataclasses import dataclass, field
 from datetime import datetime
 import pandas as pd
+from plotly import data
 
 from animakinetica.models.stoichiometry import _ELEMENTS_CHON, _SPECIES_FORMULAS_CHON
 from animakinetica.core.parameters import SimulationParameters, Parameter
@@ -502,6 +503,11 @@ _TRACKED_QUANTITIES: Dict[str, Dict[str, Any]] = {
         'total_key': 'total_cells_lost', 'out_field': None,
         'net_field': None, 'sign': '+', 'inoc_key': None,
     },
+    'cells_harvested': {
+        'label': 'Biomass Harvested', 'unit': 'cells', 'mw': None,
+        'total_key': 'total_cells_harvested', 'out_field': None,
+        'net_field': None, 'sign': '+', 'inoc_key': None,
+    },
 }
 
 # Derive the process cumulative fields tuple from the registry.
@@ -726,6 +732,7 @@ class BatchData:
     cells_in: Optional[np.ndarray] = None  # Array over time (biomass entering with fresh charge)
     cells_out: Optional[np.ndarray] = None  # Array over time (total biomass crossing the boundary: harvested + lost)
     cells_net: Optional[np.ndarray] = None  # Array over time (net biomass: positive = produced)
+    cells_harvested: Optional[np.ndarray] = None  # Array over time (productive harvest, excluding losses)
     cells_lost: Optional[np.ndarray] = None  # Array over time (non-harvested biomass leaving the boundary, e.g. perfusion separator leak)
     # Gas controller operating parameters
     N_list: Optional[np.ndarray] = None  # Agitation speed (rpm)
@@ -1192,6 +1199,7 @@ class BatchDataAccumulator:
         self._apply_terminal_delta('oxygen_out', -float(y_final[6]) * inoculum_volume, clip_non_negative=True)
         self._apply_terminal_delta('CT_out', -float(y_final[7]) * inoculum_volume, clip_non_negative=True)
         self._apply_terminal_delta('cells_out', -float(y_final[0]) * inoculum_volume, clip_non_negative=True)
+        self._apply_terminal_delta('cells_harvested', -float(y_final[0]) * inoculum_volume, clip_non_negative=True)
         self._recompute_terminal_derived_fields()
 
     def _assert_has_data(self) -> None:
@@ -1797,6 +1805,10 @@ class SimulationData:
             data['Total Outlet Volume (L)'] = np.cumsum(batch.outlet_volume)
         if batch.permeate_volume is not None:
             data['Permeate Volume (L)'] = np.cumsum(batch.permeate_volume)
+        if batch.harvest_volume is not None:
+            data['Harvest Volume (L)'] = np.cumsum(batch.harvest_volume)   
+        if batch.cells_harvested is not None:
+            data['Cells Harvested (10^12 Cells)'] = np.cumsum(batch.cells_harvested) / 1e12
         if batch.glucose_out is not None:
             data['Glucose Out (mmol)'] = np.cumsum(batch.glucose_out)
         if batch.glutamine_out is not None:
@@ -1918,14 +1930,9 @@ class SimulationData:
         ], dtype=float)
         volume_closure_residual = total_inlet_use - total_outlet_volume
         harvest_volume = np.asarray([np.sum(batch.harvest_volume) for batch in batches], dtype=float)
-        # cells_out is the total biomass crossing the boundary; the harvested fraction
-        # excludes non-productive losses (e.g. perfusion separator leak).
-        cells_out_total = np.asarray([np.sum(batch.cells_out) for batch in batches], dtype=float)
-        cells_lost = np.asarray([
-            np.sum(batch.cells_lost) if batch.cells_lost is not None else 0.0
-            for batch in batches
+        cells_harvested = np.asarray([
+            np.sum(batch.cells_harvested) for batch in batches
         ], dtype=float)
-        cells_harvested = cells_out_total - cells_lost
 
         accum_cultivation_time_d = end_time_h / 24
 

@@ -7,7 +7,7 @@ pyyaml
 plotly
 
 # Export & notebook execution
-python-kaleido
+kaleido
 jupyter
 xlsxwriter
 openpyxl

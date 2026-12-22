@@ -600,7 +600,7 @@ animakinetica/
 │   ├── core/                      # Simulation orchestration, parameters, results, I/O
 │   ├── models/                    # Kinetics, stoichiometry, ODEs, controllers, events
 │   └── analysis/                  # Optimization, sensitivity, Plotly visualization
-└── test/                          # Demonstration and validation notebooks
+└── test/                          # Automated tests (test_*.py) and validation notebooks
 ```
 
 The notebooks in `test/` exercise stoichiometry, buffer behavior, each operating mode, visualizations, persistence, export, mass balance, and optimization. They are practical references for additional workflows.
@@ -611,14 +611,15 @@ The notebooks in `test/` exercise stoichiometry, buffer behavior, each operating
 - The non-carbonate buffer model supports monoprotic equilibria. Model multiprotic buffers as separate relevant equilibria if appropriate.
 - Temperature effects and cell-death mechanisms beyond configured viability events are not represented by the current kinetic framework.
 - Schema validation infrastructure exists, but detailed schema validation is not currently invoked by parameter loading.
-- Automated tests are notebook-based; validate changes against the relevant test or literature-validation notebooks.
+- The automated tests cover a short run of each operating mode; validate scientific changes against the relevant test or literature-validation notebooks as well.
 
 ## Contributing
 
 1. Create a feature branch.
 2. Keep YAML parameter paths, units, and public APIs consistent with package conventions.
-3. Run relevant notebooks in `test/` and verify affected exports, closures, or figures.
-4. Submit a pull request that describes the scientific and software impact of the change.
+3. Run the automated tests with `pip install -e ".[test]"` and `pytest`.
+4. Run relevant notebooks in `test/` and verify affected exports, closures, or figures.
+5. Submit a pull request that describes the scientific and software impact of the change.
 
 ## Authors and affiliation
 
