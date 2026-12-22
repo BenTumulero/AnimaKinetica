@@ -749,15 +749,17 @@ class ODESystem(ABC):
         # across the trial steps that the adaptive solver later rejects.
         D_chem_max = None if D_max is None else max(D_max - D, 0.0)
 
-        # The CO2 mass-transfer coefficient is re-derived from the oxygen kLa
-        # only when the culture volume changes.  In that case evaluate the gas
-        # controller first, so the kLa feeding that derivation belongs to the
-        # current state rather than to the previous evaluation.  The chemical
-        # addition rate is not yet known here, but it shifts the required OTR
-        # only by D_chem * DO_setpoint, and the final call below supersedes it.
-        if self.pH_controller.needs_kLCO2a_refresh(V):
-            self.gas_controller.control_DO(V=V, D=D, C_O2_in=C_O2_in, C_O2=C_O2,
-                                           q_O2=self.kinetic_model.q_O2_current, Xv=Xv)
+        # The pH controller derives the CO2 mass-transfer coefficient from the
+        # oxygen kLa, which the DO cascade re-selects on every evaluation, so
+        # the gas controller must run first.  The chemical addition rate is not
+        # known yet, so this pass uses the medium-only dilution rate; it shifts
+        # the required OTR by only D_chem * DO_setpoint (parts in 1e5 of the
+        # cell demand), and the call below supersedes it for the oxygen
+        # balance.  The residual inconsistency is that kLCO2a comes from this
+        # pass rather than the final one, which is deterministic and bounded by
+        # that same ratio.
+        self.gas_controller.control_DO(V=V, D=D, C_O2_in=C_O2_in, C_O2=C_O2,
+                                       q_O2=self.kinetic_model.q_O2_current, Xv=Xv)
 
         self.pH_controller.solve_pH_control(
             V=V, D_feed=D, C_H_in=C_H_in, C_CO2_in=C_CO2_in,

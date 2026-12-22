@@ -60,6 +60,9 @@ class pHControllerModel():
         self.H_CO2 = float(params.gas_transfer.H_CO2)  # Henry's constant for CO2 (mmol/L/atm)
         self.D_L_CO2 = float(params.gas_transfer.D_L_CO2)  # Diffusivity of CO2 in water (cm2/s)
         self.D_L_O2 = float(params.gas_transfer.D_L_O2)  # Diffusivity of O2 in water (cm2/s)
+        # Fixed ratio between the CO2 and O2 transfer coefficients. Cached
+        # because _update_klCO2a_from_klO2a now runs on every ODE evaluation.
+        self._kLCO2a_over_klO2a = float(np.sqrt(self.D_L_CO2 / self.D_L_O2))
         self._update_klCO2a_from_klO2a() # Needs to be called when kLO2a is changed.
         # pH control parameters
         self.C_H_setpoint = float(params.reactor.C_H_setpoint)  # H+ concentration at setpoint (mol/L)
@@ -145,8 +148,12 @@ class pHControllerModel():
         The estimate is ``kLCO2a = kLO2a * (D_L_CO2 / D_L_O2)**0.5``, where
         diffusivities are in cm²/s. The result is stored in
         ``kLCO2a_current`` in 1/h.
+
+        Called on every ODE evaluation, so that CO2 transfer follows the same
+        hydrodynamics as oxygen transfer as the DO cascade moves agitation and
+        sparging. The diffusivity ratio is cached in ``_kLCO2a_over_klO2a``.
         """
-        self.kLCO2a_current =  self.gas_controller.klO2a_current * np.power(self.D_L_CO2 / self.D_L_O2, 0.5) # Current CO2 volumetric mass transfer coefficient (h-1)
+        self.kLCO2a_current = self.gas_controller.klO2a_current * self._kLCO2a_over_klO2a # Current CO2 volumetric mass transfer coefficient (h-1)
 
     def _update_saturation_concentrations(self):
         """Update CO2 saturation concentrations at the gas-fraction limits.
@@ -411,28 +418,6 @@ class pHControllerModel():
         self.C_CO3 = self.alpha_CO3 * C_CT  # Carbonate (mmol/L)
 
 
-    def needs_kLCO2a_refresh(self, V: float) -> bool:
-        """Report whether the next solve will re-derive the CO2 ``kLa``.
-
-        :meth:`solve_pH_control` re-derives ``kLCO2a_current`` from the gas
-        controller's ``klO2a_current`` only when the culture volume has
-        changed. The ODE system uses this to decide whether the gas controller
-        must be evaluated *before* the pH solve, so that the oxygen ``kLa``
-        feeding that derivation belongs to the current state rather than to
-        the previous solver evaluation.
-
-        Parameters
-        ----------
-        V : float
-            Culture volume for the upcoming solve (L).
-
-        Returns
-        -------
-        bool
-            True when ``V`` differs from the last controlled volume.
-        """
-        return V != self.V_current
-
     def solve_pH_control(
         self,
         V: float,
@@ -516,10 +501,17 @@ class pHControllerModel():
         corresponds to the *final* ``D_total``, because the ODE systems apply
         their own explicit dilution terms alongside it.
         """
+        # The CO2 mass-transfer coefficient is derived from the oxygen kLa, which
+        # the gas controller re-selects on every evaluation as the DO cascade
+        # moves agitation and sparging.  CO2 transfer responds to the same
+        # hydrodynamics, so kLCO2a must be re-derived every time rather than
+        # only when the culture volume changes.  The caller is responsible for
+        # evaluating the gas controller first (see ODESystem._update_shared_models).
+        self._update_klCO2a_from_klO2a()
+
         # Update current volume and recalculate dependent parameters if volume has changed
         if V != self.V_current:  # Volume has changed
             self.V_current = V
-            self._update_klCO2a_from_klO2a()  # Update klCO2a
             self._update_saturation_concentrations() # P_avg has been updated in the gas_controller. Update saturation concentrations.
 
         # Be sure to update pH and equilibrium by calling calculate_equilibrium before this method
