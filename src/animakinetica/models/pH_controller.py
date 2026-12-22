@@ -28,7 +28,7 @@ class pHControllerModel():
     """Maintain a culture pH setpoint through algebraic chemical and gas control.
 
     The controller updates ``D_base``, ``D_acid``, ``CTR_current``, and
-    ``y_CO2_current`` when :meth:`control_pH` is called. Carbonate species are
+    ``y_CO2_current`` when :meth:`solve_pH_control` is called. Carbonate species are
     calculated by :meth:`calculate_equilibrium`. Optional non-carbonate buffer
     totals are ODE states; their acid/base speciation is handled algebraically.
     Setpoint regulation is limited by the configured gas-phase CO2 and chemical
@@ -78,13 +78,14 @@ class pHControllerModel():
         self.y_CO2_max = float(params.reactor.y_CO2_max)  # Maximum mole fraction of CO2 in gas phase
         self.y_CO2_current = self.y_CO2_min  # Initialize current CO2 mole fraction at minimum
         self._update_saturation_concentrations() # Update CO2 saturation concentrations based on P_avg and y_CO2 boundaries
+        self.C_CO2_sat_current = self.C_CO2_sat_min  # Saturation concentration at the current gas CO2 fraction (mmol/L)
         self.Ka_lactate = 10**(-self.pKa_lactate)
         self.Ka_CO2_1 = 10**(-self.pKa_CO2_1)
         self.Ka_CO2_2 = 10**(-self.pKa_CO2_2)
         self.Ka_ammonia = 10**(-self.pKa_ammonia)
-        self.CTR_current = 0.0  # Current CO2 transfer rate (L/h). To be calcuted by control_pH method.
-        self.D_base = 0.0  # Required base addition rate (h-1). To be calculated by control_pH method.
-        self.dC_H_dt_from_Amm = 0.0  # H+ rate from ammonia production (mmol/L/h); set by control_pH
+        self.CTR_current = 0.0  # Current CO2 transfer rate (L/h). To be calculated by solve_pH_control method.
+        self.D_base = 0.0  # Required base addition rate (h-1). To be calculated by solve_pH_control method.
+        self.dC_H_dt_from_Amm = 0.0  # H+ rate from ammonia production (mmol/L/h); set by solve_pH_control
         self.V_current = float(params.reactor.V_batch_init)  # Current culture volume (L)
 
         # Acid addition parameters (symmetric to base, for alkalinization control)
@@ -92,7 +93,7 @@ class pHControllerModel():
         self.C_Na_acid = self.acid_concentration  # Counterion from fully dissociated strong acid (mol/L)
         _D_acid_max = params.acid_base_properties.D_acid_max
         self.D_acid_max = float(_D_acid_max) if _D_acid_max is not None else self.D_base_max
-        self.D_acid = 0.0  # Required acid addition rate (h-1). To be calculated by control_pH method.
+        self.D_acid = 0.0  # Required acid addition rate (h-1). To be calculated by solve_pH_control method.
 
         # Initialize equilibrium parameters
         self._update_alpha_L(self.C_H_current)
@@ -410,10 +411,32 @@ class pHControllerModel():
         self.C_CO3 = self.alpha_CO3 * C_CT  # Carbonate (mmol/L)
 
 
-    def control_pH(
+    def needs_kLCO2a_refresh(self, V: float) -> bool:
+        """Report whether the next solve will re-derive the CO2 ``kLa``.
+
+        :meth:`solve_pH_control` re-derives ``kLCO2a_current`` from the gas
+        controller's ``klO2a_current`` only when the culture volume has
+        changed. The ODE system uses this to decide whether the gas controller
+        must be evaluated *before* the pH solve, so that the oxygen ``kLa``
+        feeding that derivation belongs to the current state rather than to
+        the previous solver evaluation.
+
+        Parameters
+        ----------
+        V : float
+            Culture volume for the upcoming solve (L).
+
+        Returns
+        -------
+        bool
+            True when ``V`` differs from the last controlled volume.
+        """
+        return V != self.V_current
+
+    def solve_pH_control(
         self,
         V: float,
-        D: float,
+        D_feed: float,
         C_H_in: float,
         C_CO2_in: float,
         C_HCO3_in: float,
@@ -423,21 +446,40 @@ class pHControllerModel():
         q_Amm: float,
         Xv: float,
         C_buffer_list: Optional[list] = None,
+        D_chem_max: Optional[float] = None,
     ):
-        """Update gas CO2, base, and acid control actions for the pH setpoint.
+        """Solve gas CO2, base, and acid control actions for the pH setpoint.
 
-        The method first accounts for lactate, ammonia, carbonate, medium, and
-        buffer proton fluxes. It then uses CO2 transfer within the configured
+        The method accounts for lactate, ammonia, carbonate, medium, and buffer
+        proton fluxes. It then uses CO2 transfer within the configured
         gas-phase CO2 bounds before commanding chemical addition for any
         residual acidification or alkalinization. Results are retained in
         ``y_CO2_current``, ``CTR_current``, ``D_base``, and ``D_acid``.
+
+        Base and acid addition are themselves inlet flows, so they raise the
+        total hydraulic turnover ``D_total = D_feed + D_base + D_acid`` and
+        thereby change the very proton balance that sets them. Every inlet term
+        enters as ``D_feed * C_in`` and every outflow term as
+        ``-D_total * C_current``, so the net proton flux is *affine* in the
+        chemical addition rate ``D_chem``::
+
+            dC_H_dt(D_chem) = A - B * D_chem
+
+        with ``A`` the flux evaluated at ``D_total = D_feed`` and ``B`` the
+        positive sensitivity to extra turnover. Each control branch is then a
+        linear equation in ``D_chem`` with a closed-form root, so the coupling
+        is solved exactly in one pass instead of being lagged by one solver
+        evaluation. Both saturated branches are provably self-consistent: the
+        solved addition rate never moves ``y_CO2_required`` back across the
+        bound that selected the branch, so no iteration or branch re-check is
+        needed.
 
         Parameters
         ----------
         V : float
             Current culture volume (L)
-        D : float
-            Dilution rate (h-1)
+        D_feed : float
+            Medium-only dilution rate (1/h), excluding base and acid addition.
         C_H_in : float
             H+ concentration in inlet medium (mol/L)
         C_CO2_in : float
@@ -457,30 +499,31 @@ class pHControllerModel():
         C_buffer_list : list[float], optional
             Current total concentrations of each non-carbonate buffer (mmol/L),
             from the ODE state vector.  Required when buffers are configured.
-            
+        D_chem_max : float, optional
+            Upper bound on the combined base + acid addition rate (1/h), used
+            to honour the reactor's total inlet cap. When the solved demand
+            exceeds it, base and acid are scaled down proportionally and the
+            pH is allowed to deviate from setpoint.
+
         Notes
         -----
         This method updates controller attributes in place and returns
         ``None``. :class:`~animakinetica.models.odesystems.ODESystem` calls
         :meth:`calculate_equilibrium` before this method on each shared-model
         update.
+
+        Unlike the inlet concentrations, the stored ``dC_H_dt_from_carbonate``
+        corresponds to the *final* ``D_total``, because the ODE systems apply
+        their own explicit dilution terms alongside it.
         """
         # Update current volume and recalculate dependent parameters if volume has changed
         if V != self.V_current:  # Volume has changed
             self.V_current = V
             self._update_klCO2a_from_klO2a()  # Update klCO2a
             self._update_saturation_concentrations() # P_avg has been updated in the gas_controller. Update saturation concentrations.
-        
+
         # Be sure to update pH and equilibrium by calling calculate_equilibrium before this method
 
-        ## Carbonate calulations ##
-        # New total carbon (C_CT) is produced/added to the system during this time step. This CO2 will equilibrate with the carbonate system, releasing H+ and lowering pH. Calculate the amount of CO2 added to the system (without gas-liquid transfer yet):
-        dC_CO2_dt = Xv * q_CO2 + D * (C_CO2_in - self.C_H2CO3)  # Rate of change in dissolved CO2 concentration without CTR (mmol/L/h)
-        dC_HCO3_dt = D * (C_HCO3_in - self.C_HCO3)  # Rate of change in bicarbonate concentration (mmol/L/h)
-        dC_CO3_dt = D * (C_CO3_in - self.C_CO3)  # Rate of change in carbonate concentration (mmol/L/h)
-        # The system equilibrates instantaneously. Calculate the rate of change of H+ due to the addition of these carbonates.
-        self._calculate_dH_carbonate(dC_CO2_dt, dC_HCO3_dt, dC_CO3_dt) # Updates self.dC_H_dt_from_carbonate (mmol/L/h)
-               
         # Calculate the H+ produced from lactate production
         self.dC_H_dt_from_Lac = self.alpha_L * Xv * q_Lac  # Rate of H+ production from lactate production (mmol/L/h)
 
@@ -490,25 +533,49 @@ class pHControllerModel():
         self.dC_H_dt_from_Amm = -self.alpha_NH3 * Xv * q_Amm  # Rate of H+ consumption from ammonia production (mmol/L/h)
 
         # H+ from non-carbonate buffer re-equilibration on medium dilution.
-        # The D argument passed to control_pH is the total hydraulic turnover
-        # (feed + base).  Buffer only enters via the medium feed, so recover
-        # the medium-only dilution rate.  At this point self.D_base still
-        # holds the previous timepoint value (not yet recomputed below).
-        # Buffer total concentrations are ODE state variables, passed in
-        # via C_buffer_list.
-        D_medium = max(D - self.D_base, 0.0)
+        # Buffer enters only with the medium feed, so this uses D_feed and is
+        # independent of base/acid addition.  Buffer total concentrations are
+        # ODE state variables, passed in via C_buffer_list.
         if self.buffers:
             if C_buffer_list is None:
                 C_buffer_list = [0.0] * len(self.buffers)
-            self.dC_H_dt_from_buffer = self.compute_buffer_H_flux(C_buffer_list, D_medium)
+            self.dC_H_dt_from_buffer = self.compute_buffer_H_flux(C_buffer_list, D_feed)
         else:
             self.dC_H_dt_from_buffer = 0.0
 
-        # Calculate the change in H+ concentration from all sources, excluding carbon stripping. Convert C_H from mol/L to mmol/L for unit consistency
-        dC_H_dt = (C_H_in - self.C_H_current) * D * 1000 + self.dC_H_dt_from_Lac + self.dC_H_dt_from_Amm + self.dC_H_dt_from_carbonate + self.dC_H_dt_from_buffer  # (mmol/L/h)
+        ## Carbonate calulations ##
+        # New total carbon (C_CT) is produced/added to the system during this time step. This CO2 will equilibrate with the carbonate system, releasing H+ and lowering pH. Calculate the amount of CO2 added to the system (without gas-liquid transfer yet).
+        # These are evaluated at D_total = D_feed; the D_chem contribution is
+        # carried separately in B_carbonate below.
+        dC_CO2_dt = Xv * q_CO2 + D_feed * (C_CO2_in - self.C_H2CO3)  # Rate of change in dissolved CO2 concentration without CTR (mmol/L/h)
+        dC_HCO3_dt = D_feed * (C_HCO3_in - self.C_HCO3)  # Rate of change in bicarbonate concentration (mmol/L/h)
+        dC_CO3_dt = D_feed * (C_CO3_in - self.C_CO3)  # Rate of change in carbonate concentration (mmol/L/h)
+        # The system equilibrates instantaneously. Calculate the rate of change of H+ due to the addition of these carbonates.
+        self._calculate_dH_carbonate(dC_CO2_dt, dC_HCO3_dt, dC_CO3_dt) # Updates self.dC_H_dt_from_carbonate (mmol/L/h)
+        dH_carbonate_feed = self.dC_H_dt_from_carbonate
+
+        # Sensitivity of the carbonate proton flux to one extra unit of
+        # hydraulic turnover (mmol/L per unit D): each carbonate species is
+        # washed out in proportion to its current concentration.
+        B_carbonate = (
+            self.C_H2CO3 * self.H_per_CO2
+            + self.C_HCO3 * self.H_per_HCO3
+            + self.C_CO3 * self.H_per_CO3
+        )
+
+        # Affine proton balance: dC_H_dt(D_chem) = A - B * D_chem (mmol/L/h).
+        # Convert C_H from mol/L to mmol/L for unit consistency.
+        A = (
+            D_feed * (C_H_in - self.C_H_current) * 1000
+            + self.dC_H_dt_from_Lac
+            + self.dC_H_dt_from_Amm
+            + dH_carbonate_feed
+            + self.dC_H_dt_from_buffer
+        )
+        B = self.C_H_current * 1000 + B_carbonate
 
         # Calculate the required CO2 transfer rate (CTR) to maintain pH setpoint
-        CTR_required = -dC_H_dt / self.H_per_CO2 # (mmol/L/h); CTR should have the opposite sign because if C_H increases, pH decreases, CO2 should be removed to remove some H+, and vice versa
+        CTR_required = -A / self.H_per_CO2 # (mmol/L/h); CTR should have the opposite sign because if C_H increases, pH decreases, CO2 should be removed to remove some H+, and vice versa
 
         # Convert the pH-driven CTR target into the gas-phase CO2 fraction needed to achieve it.
         # This allows total dissolved carbon to change dynamically instead of forcing dC_CT/dt >= 0.
@@ -516,46 +583,70 @@ class pHControllerModel():
         C_CO2_sat_required = max(C_CO2_sat_required, 0.0) # Saturation concentration clamped to 0 as it cannot be negative. This means that the C_H2CO3 concentration is too small for CO2 to be stripped.
         y_CO2_required = C_CO2_sat_required / (self.H_CO2 * self.gas_controller.P_avg) # (mole fraction)
 
+        # The branch is selected at D_chem = 0.  This is exact: case 2 commands
+        # no chemical addition at all, and in the saturated cases the solved
+        # addition rate only pushes y_CO2_required further past the bound that
+        # selected the branch (the feedback gain B/(1000*C + B) < 1), so the
+        # selection cannot flip.
+        #
         # Now there is three situations:
         # 1. The required y_CO2 is larger than the achievable range (max y_CO2). In this case, set y_CO2 to achieve this y_CO2_max, resulting in CTR = CTR_max. As y_CO2 is not in equilibrium with the dissolved CO2, CO2 will be evolved and pH will drop. pH will rise above setpoint. Acid needs to be added to counteract.
         # 2. The required y_CO2 is within the achievable range. In this case, set y_CO2 to achieve this y_CO2, resulting in CTR maintaining pH at setpoint.
         # 3. The required y_CO2 is below the achievable range. In this case, set y_CO2 to min. If the H2CO3 concentration becomes larger than saturation, CO2 is stripped from the medium. Any remaining H+ must be neutralized by base addition.
-        # 3. is also reached when the H2CO3 concentration is so small that the required CO2 saturation concentration becomes negative. There cannot be any CO2 evolved from the medium, so the only way to maintain pH is to add base. 
+        # 3. is also reached when the H2CO3 concentration is so small that the required CO2 saturation concentration becomes negative. There cannot be any CO2 evolved from the medium, so the only way to maintain pH is to add base.
+        D_base = 0.0
+        D_acid = 0.0
 
         # Handle NaN or inf values (can occur with numerical issues but should not stop simulation)
-
+        if np.isnan(y_CO2_required) or np.isinf(y_CO2_required):
+            # Keep the previous operating point, including the previous
+            # chemical addition rates, rather than failing the evaluation.
+            D_base = self.D_base
+            D_acid = self.D_acid
         # 1.
-        if y_CO2_required > self.y_CO2_max:
+        elif y_CO2_required > self.y_CO2_max:
             self.y_CO2_current = self.y_CO2_max
             self.C_CO2_sat_current = self.C_CO2_sat_max  # Saturation concentration of CO2 (mmol/L)
             self.CTR_current = self.kLCO2a_current * (self.C_CO2_sat_current - self.C_H2CO3)  # Current CO2 transfer rate (mmol/L/h)
-            self.D_base = 0.0  # No base addition required
             # Check if alkalinization persists after max CO2 enrichment.
             # residual < 0 means more CO2 is evolved than necessary as dissolved CO2 cannot be equilibrated with y_CO2. H+ removed --> pH will rise above setpoint. Acid needs to be added to counteract.
-            residual = dC_H_dt + self.H_per_CO2 * self.CTR_current
-            if residual < 0:
-                self.D_acid = -residual / self.C_H_acid / 1000  # h-1; convert mmol/L/h → mol/L/h then / (mol/L)
-                self.D_acid = min(self.D_acid, self.D_acid_max)
-            else:
-                self.D_acid = 0.0
-        # 2.
-        elif self.y_CO2_min <= y_CO2_required <= self.y_CO2_max:
-            self.y_CO2_current = y_CO2_required
-            self.C_CO2_sat_current = self.H_CO2 * self.gas_controller.P_avg * self.y_CO2_current
-            self.CTR_current = CTR_required  # Current CO2 transfer rate (mmol/L/h)
-            self.D_base = 0.0
-            self.D_acid = 0.0
+            # residual(D_acid) = A - B * D_acid + H_per_CO2 * CTR, and the acid
+            # supplies 1000 * C_H_acid * D_acid mmol/L/h of H+, so
+            #   D_acid * (1000 * C_H_acid - B) = -(A + H_per_CO2 * CTR).
+            residual_0 = A + self.H_per_CO2 * self.CTR_current
+            denominator = self.C_H_acid * 1000 - B
+            if residual_0 < 0 and denominator > 0:
+                D_acid = min(-residual_0 / denominator, self.D_acid_max)  # h-1
         # 3.
         elif y_CO2_required < self.y_CO2_min:
             self.y_CO2_current = self.y_CO2_min
             self.C_CO2_sat_current = self.C_CO2_sat_min
             self.CTR_current = self.kLCO2a_current * (self.C_CO2_sat_current - self.C_H2CO3)  # Current CO2 transfer rate (mmol/L/h)
-            # Calculate the required amount of base to add to neutralize the extra H+
-            self.D_base = (dC_H_dt + self.H_per_CO2 * self.CTR_current) / self.C_OH_base / 1000 # Required base addition rate (h-1)
-            # Enforce maximum base addition rate; excess H+ is left unneutralized (pH deviates from setpoint)
-            self.D_base = min(self.D_base, self.D_base_max)
-        elif np.isnan(y_CO2_required) or np.isinf(y_CO2_required):
-            pass # keep previous values
-        else:  # Should not reach here
-            raise ValueError(f"y_CO2_required calculation error in pHControllerModel.control_pH. Value: {y_CO2_required}")
-        
+            # Calculate the required amount of base to add to neutralize the extra H+:
+            #   1000 * C_OH_base * D_base = A - B * D_base + H_per_CO2 * CTR.
+            numerator = A + self.H_per_CO2 * self.CTR_current
+            D_base = numerator / (self.C_OH_base * 1000 + B)  # Required base addition rate (h-1)
+            # Enforce maximum base addition rate; excess H+ is left unneutralized (pH deviates from setpoint).
+            # The branch guarantees numerator > 0, so the lower clamp is a numerical guard only.
+            D_base = min(max(D_base, 0.0), self.D_base_max)
+        # 2.
+        else:
+            self.y_CO2_current = y_CO2_required
+            self.C_CO2_sat_current = self.H_CO2 * self.gas_controller.P_avg * self.y_CO2_current
+            self.CTR_current = CTR_required  # Current CO2 transfer rate (mmol/L/h)
+
+        # Enforce the reactor's combined inlet cap on base + acid.
+        if D_chem_max is not None:
+            D_chem = D_base + D_acid
+            if D_chem > D_chem_max:
+                scale = D_chem_max / D_chem if D_chem > 0 else 0.0
+                D_base *= scale
+                D_acid *= scale
+
+        self.D_base = D_base
+        self.D_acid = D_acid
+
+        # Re-express the carbonate proton flux at the final total turnover.
+        # The ODE systems add their own explicit dilution terms for C_H and
+        # C_CT, so this attribute must correspond to D_feed + D_base + D_acid.
+        self.dC_H_dt_from_carbonate = dH_carbonate_feed - B_carbonate * (D_base + D_acid)

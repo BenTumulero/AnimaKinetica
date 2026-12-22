@@ -686,13 +686,15 @@ class ODESystem(ABC):
         """Compute all shared state by updating kinetic model, gas controller, and pH controller.
         
         This method centralizes pH equilibrium, osmolality, kinetic-rate,
-        gas-transfer, and pH-control calculations. It performs a two-pass
-        controller update so the gas controller and pH controller use a
-        consistent total inlet rate, including base and acid additions. After
-        it returns, current model attributes (for example,
-        ``kinetic_model.mu_current`` and ``gas_controller.OTR_current``) are
-        available to the mode-specific balance equations.
-        
+        gas-transfer, and pH-control calculations. The gas controller and the
+        pH controller are coupled through the total inlet rate, which includes
+        base and acid addition; that coupling is solved in closed form by
+        :meth:`~animakinetica.models.pH_controller.pHControllerModel.solve_pH_control`,
+        so the result is a function of ``(t, y)`` alone. After it returns,
+        current model attributes (for example, ``kinetic_model.mu_current`` and
+        ``gas_controller.OTR_current``) are available to the mode-specific
+        balance equations.
+
         Parameters
         ----------
         t : float
@@ -738,71 +740,41 @@ class ODESystem(ABC):
         # In CONSTANT mode this is a free cached lookup; in DYNAMIC mode yields are recalculated.
         self.kinetic_model.calculate_rates(t, y, C_CO2)
         
-        def _effective_inlet_concentrations(d_base: float, d_acid: float) -> tuple[float, float, float, float, float, float]:
-            d_total = D + d_base + d_acid
-            if d_total <= 0:
-                return d_total, 0.0, 0.0, 0.0, 0.0, 0.0
-            return (
-                d_total,
-                D * C_O2_in / d_total,
-                D * C_H_in / d_total,
-                D * C_CO2_in / d_total,
-                D * C_HCO3_in / d_total,
-                D * C_CO3_in / d_total,
-            )
+        # Base and acid addition are computed by the pH controller, but they are
+        # themselves inlet flows, so the gas controller needs the total hydraulic
+        # turnover that includes them.  The pH controller's demand is affine in
+        # that turnover, so solve_pH_control solves the coupling in closed form
+        # (see its docstring) instead of lagging it by one solver evaluation.
+        # The result depends only on (t, y), which keeps the RHS reproducible
+        # across the trial steps that the adaptive solver later rejects.
+        D_chem_max = None if D_max is None else max(D_max - D, 0.0)
 
-        # Base and acid addition are computed by the pH controller, but the gas controller
-        # also needs the current total hydraulic turnover once chemical additions become a
-        # real inlet.  Use a short two-pass update so both controllers see a consistent
-        # flow state.  First pass uses the D_base/D_acid from the previous timepoint.
-        D_base = self.pH_controller.D_base
-        D_acid = self.pH_controller.D_acid
-        D_total, C_O2_in_eff, C_H_in_eff, C_CO2_in_eff, C_HCO3_in_eff, C_CO3_in_eff = _effective_inlet_concentrations(D_base, D_acid)
+        # The CO2 mass-transfer coefficient is re-derived from the oxygen kLa
+        # only when the culture volume changes.  In that case evaluate the gas
+        # controller first, so the kLa feeding that derivation belongs to the
+        # current state rather than to the previous evaluation.  The chemical
+        # addition rate is not yet known here, but it shifts the required OTR
+        # only by D_chem * DO_setpoint, and the final call below supersedes it.
+        if self.pH_controller.needs_kLCO2a_refresh(V):
+            self.gas_controller.control_DO(V=V, D=D, C_O2_in=C_O2_in, C_O2=C_O2,
+                                           q_O2=self.kinetic_model.q_O2_current, Xv=Xv)
 
-        # Apply combined flow rate cap (feed + base + acid ≤ D_max) after first pass.
-        if D_max is not None and D_total > D_max:
-            D_chemical = D_base + D_acid
-            if D_chemical > 0:
-                allowed = max(D_max - D, 0.0)
-                scale = allowed / D_chemical
-                D_base = D_base * scale
-                D_acid = D_acid * scale
-                self.pH_controller.D_base = D_base
-                self.pH_controller.D_acid = D_acid
-                D_total, C_O2_in_eff, C_H_in_eff, C_CO2_in_eff, C_HCO3_in_eff, C_CO3_in_eff = _effective_inlet_concentrations(D_base, D_acid)
+        self.pH_controller.solve_pH_control(
+            V=V, D_feed=D, C_H_in=C_H_in, C_CO2_in=C_CO2_in,
+            C_HCO3_in=C_HCO3_in, C_CO3_in=C_CO3_in,
+            q_Lac=self.kinetic_model.q_Lac_current,
+            q_CO2=self.kinetic_model.q_CO2_current,
+            q_Amm=self.kinetic_model.q_Amm_current, Xv=Xv,
+            C_buffer_list=C_buffer_list, D_chem_max=D_chem_max)
 
+        # Oxygen balance at the final total turnover.  The feed oxygen is
+        # diluted across the combined inlet, so the effective inlet
+        # concentration is D * C_O2_in / D_total.
+        D_total = D + self.pH_controller.D_base + self.pH_controller.D_acid
+        C_O2_in_eff = D * C_O2_in / D_total if D_total > 0 else 0.0
         self.gas_controller.control_DO(V=V, D=D_total, C_O2_in=C_O2_in_eff, C_O2=C_O2,
                                        q_O2=self.kinetic_model.q_O2_current, Xv=Xv)
-        self.pH_controller.control_pH(V=V, D=D_total, C_H_in=C_H_in_eff, C_CO2_in=C_CO2_in_eff,
-                                      C_HCO3_in=C_HCO3_in_eff, C_CO3_in=C_CO3_in_eff,
-                                      q_Lac=self.kinetic_model.q_Lac_current,
-                                      q_CO2=self.kinetic_model.q_CO2_current,
-                                      q_Amm=self.kinetic_model.q_Amm_current, Xv=Xv,
-                                      C_buffer_list=C_buffer_list)
 
-        # Second pass: re-read D_base/D_acid from pH controller (may have changed), apply cap again.
-        D_base = self.pH_controller.D_base
-        D_acid = self.pH_controller.D_acid
-        D_total, C_O2_in_eff, C_H_in_eff, C_CO2_in_eff, C_HCO3_in_eff, C_CO3_in_eff = _effective_inlet_concentrations(D_base, D_acid)
-
-        if D_max is not None and D_total > D_max:
-            D_chemical = D_base + D_acid
-            if D_chemical > 0:
-                allowed = max(D_max - D, 0.0)
-                scale = allowed / D_chemical
-                self.pH_controller.D_base = D_base * scale
-                self.pH_controller.D_acid = D_acid * scale
-                D_total, C_O2_in_eff, C_H_in_eff, C_CO2_in_eff, C_HCO3_in_eff, C_CO3_in_eff = _effective_inlet_concentrations(self.pH_controller.D_base, self.pH_controller.D_acid)
-
-        self.gas_controller.control_DO(V=V, D=D_total, C_O2_in=C_O2_in_eff, C_O2=C_O2,
-                                       q_O2=self.kinetic_model.q_O2_current, Xv=Xv)
-        self.pH_controller.control_pH(V=V, D=D_total, C_H_in=C_H_in_eff, C_CO2_in=C_CO2_in_eff,
-                                      C_HCO3_in=C_HCO3_in_eff, C_CO3_in=C_CO3_in_eff,
-                                      q_Lac=self.kinetic_model.q_Lac_current,
-                                      q_CO2=self.kinetic_model.q_CO2_current,
-                                      q_Amm=self.kinetic_model.q_Amm_current, Xv=Xv,
-                                      C_buffer_list=C_buffer_list)
-                
         # Log intermediate values
         if log_values:
             self._log_intermediates(t, D)
