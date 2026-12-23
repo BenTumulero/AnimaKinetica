@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from animakinetica import OperatingMode
+from animakinetica import FeedStrategy, GasController, OperatingMode
+from animakinetica.models.gas_controllers import allowed_gas_controllers
 
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
@@ -21,7 +22,7 @@ def widget(widgets, label):
 def open_form(mode, cell_set="GFI"):
     app = AppTest.from_file(str(APP), default_timeout=60).run()
     widget(app.selectbox, "Operating mode").set_value(mode).run()
-    widget(app.selectbox, "Cell parameter set").set_value(cell_set).run()
+    widget(app.selectbox, "Cell preset").set_value(cell_set).run()
     return app
 
 
@@ -43,7 +44,7 @@ def test_changed_value_reaches_the_model_and_marks_old_results():
     widget(app.button, "Run simulation").click().run()
     before = widget(app.metric, "Space-time yield").value
 
-    widget(app.number_input, "Doubling Time").set_value(36.0).run()
+    widget(app.slider, "Doubling time").set_value(36.0).run()
     assert any("settings changed" in w.value for w in app.warning)
 
     widget(app.button, "Run simulation").click().run()
@@ -54,7 +55,7 @@ def test_changed_value_reaches_the_model_and_marks_old_results():
 
 def test_conflicting_geometry_blocks_the_run():
     app = open_form(OperatingMode.FEDBATCH)
-    widget(app.number_input, "Impeller Diameter").set_value(2.0).run()
+    widget(app.number_input, "Impeller diameter").set_value(2.0).run()
     assert any("impeller" in e.value for e in app.error)
     assert widget(app.button, "Run simulation").disabled
 
@@ -71,3 +72,148 @@ def test_optimization_runs_in_every_mode(mode):
     assert result.capabilities.has_optimization
     infeasible = result.simulation_object.optimization_manager.optimization_result.fun >= 1000
     assert infeasible == any("process criteria" in e.value for e in app.error)
+
+
+REACTOR_TYPES = {
+    "Bubble column, 2000 L": "bubble_column", "Airlift, 2000 L": "airlift",
+    "Rocking bag, 10 L": "rocking_bag", "Rocking bag, 50 L": "rocking_bag",
+    "Shake flask, 250 mL": "shake_flask",
+}
+REACTOR_LABELS = list(REACTOR_TYPES)
+
+
+def load_reactor_type(app):
+    label = widget(app.selectbox, "Reactor").value
+    return REACTOR_TYPES[label]
+
+
+@pytest.mark.parametrize("reactor", REACTOR_LABELS)
+def test_every_reactor_and_gas_control_runs(reactor):
+    app = AppTest.from_file(str(APP), default_timeout=60).run()
+    widget(app.selectbox, "Reactor").set_value(reactor).run()
+    assert not app.exception and not app.error
+    modes = widget(app.selectbox, "Operating mode").options
+    assert (len(modes) == 3) == reactor.startswith("Shake")
+    widget(app.selectbox, "Duration").set_value("One batch").run()
+    reactor_type = load_reactor_type(app)
+    for controller in allowed_gas_controllers(reactor_type):
+        widget(app.selectbox, "Gas control cascade").set_value(controller).run()
+        widget(app.button, "Run simulation").click().run()
+        assert not app.exception and not app.error
+        simulation = app.session_state["run_result"][1].simulation_object
+        assert simulation.gas_controller is controller
+        assert simulation.parameters.reactor.reactor_type == reactor_type
+
+
+def test_changes_are_counted_and_reset():
+    app = open_form(OperatingMode.FEDBATCH)
+    preset = widget(app.slider, "Doubling time").value
+    widget(app.slider, "Doubling time").set_value(36.0).run()
+    widget(app.slider, "Glucose (").set_value(30.0).run()
+    assert any("2 parameters changed" in m.value for m in app.markdown)
+    widget(app.button, "Reset all").click().run()
+    assert any("0 parameters changed" in m.value for m in app.markdown)
+    assert widget(app.slider, "Doubling time").value == preset
+
+
+def labels(app):
+    return {w.label.split(" (")[0] for w in [*app.slider, *app.number_input]}
+
+
+def test_inputs_follow_the_strategy_and_gas_cascade():
+    app = open_form(OperatingMode.FEDBATCH)
+    assert "Exponential feed rate" in labels(app)
+    assert "Linear feed increase" not in labels(app)
+    widget(app.selectbox, "Feed strategy").set_value(FeedStrategy.LINEAR).run()
+    assert "Linear feed increase" in labels(app)
+    assert "Exponential feed rate" not in labels(app)
+
+    assert "Maximum stirrer speed" in labels(app)
+    widget(app.selectbox, "Gas control cascade").set_value(GasController.FIXED).run()
+    assert "Stirrer speed" in labels(app)
+    assert "Maximum stirrer speed" not in labels(app)
+
+    # A held value above the preset maximum must still run.
+    widget(app.slider, "Stirrer speed").set_value(80.0).run()
+    assert not app.error
+    widget(app.button, "Run simulation").click().run()
+    parameters = app.session_state["run_result"][1].simulation_object.parameters
+    assert float(parameters["reactor.N_min"]) == float(parameters["reactor.N_max"]) == 80
+
+
+def test_choices_sit_in_their_tabs():
+    app = open_form(OperatingMode.CONTINUOUS_PERFUSION)
+    tabs = {tab.label: tab for tab in app.tabs}
+    assert {w.label for w in tabs["Reactor & operation"].selectbox} == {
+        "Reactor", "Operating mode", "Duration", "Feed strategy", "Perfusion strategy"}
+    assert {w.label for w in tabs["Gas and pH"].selectbox} == {
+        "Gas control cascade", "Gas transfer model"}
+    assert {"Feed", "Perfusion"} <= set(tabs)
+
+    # A mode that the new reactor does not support falls back to fed-batch.
+    widget(app.selectbox, "Reactor").set_value("Shake flask, 250 mL").run()
+    assert not app.exception
+    assert widget(app.selectbox, "Operating mode").value is OperatingMode.FEDBATCH
+    assert "Perfusion" not in {tab.label for tab in app.tabs}
+
+    # A mode that it does support is kept.
+    widget(app.selectbox, "Operating mode").set_value(OperatingMode.BATCH).run()
+    assert "Feed" not in {tab.label for tab in app.tabs}
+    widget(app.selectbox, "Reactor").set_value("Airlift, 2000 L").run()
+    assert widget(app.selectbox, "Operating mode").value is OperatingMode.BATCH
+    transfer = {w.label.split(" (")[0]
+                for tab in app.tabs if tab.label == "Gas and pH"
+                for w in [*tab.slider, *tab.number_input]}
+    assert {"Headspace pressure", "Bubble diameter", "Bubble rise velocity",
+            "Liquid film coefficient k_L"} <= transfer
+
+
+def test_derived_numbers_follow_the_inputs():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def captions():
+        return " | ".join(c.value for c in app.caption)
+
+    assert "4.76 % of air saturation" in captions()
+    assert "Maximum culture volume: 2,000 L" in captions()
+    assert "Initial volume: 600 L" in captions()
+    widget(app.number_input, "Reactor volume").set_value(1000.0).run()
+    widget(app.slider, "Dissolved oxygen setpoint").set_value(0.105).run()
+    assert "Maximum culture volume: 800 L" in captions()
+    assert "50 % of air saturation" in captions()
+
+
+def test_cell_preset_sets_the_values_and_turns_custom_on_edit():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def preset():
+        return widget(app.selectbox, "Cell preset")
+
+    def doubling():
+        return widget(app.slider, "Doubling time")
+
+    gfi = doubling().value
+    preset().set_value("Humbird (wild type)").run()
+    humbird = doubling().value
+    assert humbird != gfi
+
+    doubling().set_value(36.0).run()
+    assert preset().value == "Custom"
+    widget(app.button, "Run simulation").click().run()
+    parameters = app.session_state["run_result"][1].simulation_object.parameters
+    assert float(parameters["cell_properties.td"]) == 36.0
+
+    preset().set_value("Humbird (wild type)").run()
+    assert doubling().value == humbird
+    assert preset().value == "Humbird (wild type)"
+
+    doubling().set_value(36.0).run()
+    preset().set_value("GFI").run()
+    assert doubling().value == gfi
+
+    # Other inputs leave the preset alone; Reset all returns to it.
+    widget(app.number_input, "Reactor volume").set_value(1000.0).run()
+    assert preset().value == "GFI"
+    doubling().set_value(36.0).run()
+    widget(app.button, "Reset all").click().run()
+    assert preset().value == "GFI" and doubling().value == gfi

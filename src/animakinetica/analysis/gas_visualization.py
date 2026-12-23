@@ -84,7 +84,7 @@ def plot_batch_gas_transfer(
         If ``source`` is not a supported simulation-result object.
     ValueError
         If the requested batch is absent or its required gas-control histories
-        (``N_list``, ``Fg_list``, or ``y_O2_list``) are unavailable.
+        (``Fg_list`` or ``y_O2_list``) are unavailable.
 
     Notes
     -----
@@ -106,7 +106,8 @@ def plot_batch_gas_transfer(
     batch = get_batch_data(source, batch_number)
     if batch is None:
         raise ValueError(f"Batch {batch_number} not found")
-    if not all(has_trace(v) for v in (batch.N_list, batch.Fg_list, batch.y_O2_list)):
+    # N is zero throughout in reactors without a stirrer, so it is not required.
+    if not all(has_trace(v) for v in (batch.Fg_list, batch.y_O2_list)):
         raise ValueError(f"Gas transfer data not available for batch {batch_number}")
 
     t = np.asarray(batch.t_points, dtype=float)

@@ -5,14 +5,14 @@ Run from the repository root:
     streamlit run dashboard/app.py
 
 The dashboard is a standalone consumer of the `animakinetica` package
-(public API only). It runs new simulations and shows saved results, either
-`SimulationData` pickles or Excel exports with reduced detail.
+(public API only). It runs new simulations and shows saved results from
+pickle files.
 """
 
 from __future__ import annotations
 
+import pickle
 import sys
-import tempfile
 from pathlib import Path
 
 import streamlit as st
@@ -22,7 +22,7 @@ DASHBOARD_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DASHBOARD_DIR.parent
 sys.path.insert(0, str(DASHBOARD_DIR))
 
-from sources import DashboardModel, ExcelSource, PickleSource  # noqa: E402
+from sources import DashboardModel, PickleSource  # noqa: E402
 
 st.set_page_config(page_title="AnimaKinetica Dashboard", layout="wide")
 
@@ -59,39 +59,36 @@ def browse_directory() -> str | None:
 
 
 @st.cache_resource(show_spinner=False)
-def load_model(source_kind: str, path_str: str) -> DashboardModel:
-    """Load a result file through the selected backend (cached per path)."""
-    source = PickleSource() if source_kind == "pickle" else ExcelSource()
-    return source.load(Path(path_str))
+def load_model(path_str: str) -> DashboardModel:
+    """Load a pickled result (cached per path)."""
+    return PickleSource().load(Path(path_str))
 
 
-def discover_files(source_kind: str, search_dir: Path) -> list[Path]:
-    source = PickleSource() if source_kind == "pickle" else ExcelSource()
-    return source.discover(search_dir)
+def load_uploaded_pickle(uploaded) -> DashboardModel:
+    """Load an uploaded pickle in the browser version."""
+    obj = pickle.loads(uploaded.getvalue())
+    return PickleSource().from_object(obj, name=Path(uploaded.name).stem)
 
 
-def load_uploaded_excel(uploaded) -> DashboardModel:
-    """Load an uploaded workbook through the Excel backend."""
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / Path(uploaded.name).name
-        path.write_bytes(uploaded.getvalue())
-        return ExcelSource().load(path)
-
-
-def select_saved_result(source_kind: str) -> DashboardModel:
+def select_saved_result() -> DashboardModel:
     """Render the file selection and load the chosen result.
 
-    Only Excel files can be uploaded. Opening a pickle runs any code stored in
-    it, so a public server must not accept pickles from visitors.
+    Opening a pickle runs any code stored in it. Upload is therefore offered
+    only in the browser version, where it runs on the visitor's own computer,
+    and never on a server.
     """
-    if source_kind == "excel":
-        uploaded = st.file_uploader("Upload a result workbook", type="xlsx")
-        if uploaded is not None:
-            try:
-                return load_uploaded_excel(uploaded)
-            except Exception as exc:  # noqa: BLE001 - surface load errors clearly
-                st.error(f"Failed to load result file: {exc}")
-                st.stop()
+    if sys.platform == "emscripten":
+        uploaded = st.file_uploader(
+            "Upload a result pickle", type="pkl",
+            help="Only open files that you made yourself or trust.")
+        if uploaded is None:
+            st.info("Upload the .pkl file from a results download.", icon="ℹ️")
+            st.stop()
+        try:
+            return load_uploaded_pickle(uploaded)
+        except Exception as exc:  # noqa: BLE001 - surface load errors clearly
+            st.error(f"Failed to load result file: {exc}")
+            st.stop()
 
     # Directory selection: clickable "Browse…" button opens the OS
     # folder explorer; the chosen path is stored in session state and
@@ -120,11 +117,11 @@ def select_saved_result(source_kind: str) -> DashboardModel:
         st.warning(f"Directory not found: {search_dir}")
         files: list[Path] = []
     else:
-        files = discover_files(source_kind, search_dir)
+        files = PickleSource().discover(search_dir)
 
     if not files:
         st.warning(
-            f"No .{'pkl' if source_kind == 'pickle' else 'xlsx'} files found "
+            f"No .pkl files found "
             f"under {search_dir}. Run a simulation and export with "
             "`sim.data.save(...)` first."
         )
@@ -137,7 +134,7 @@ def select_saved_result(source_kind: str) -> DashboardModel:
     )
 
     try:
-        return load_model(source_kind, str(selected_file))
+        return load_model(str(selected_file))
     except Exception as exc:  # noqa: BLE001 - surface load errors clearly
         st.error(f"Failed to load result file: {exc}")
         st.stop()
@@ -145,23 +142,42 @@ def select_saved_result(source_kind: str) -> DashboardModel:
 
 def main() -> None:
     import views.run as pg_run
+    import views.setup as pg_setup
 
     with st.sidebar:
         st.title("AnimaKinetica Data Dashboard")
         st.header("Data source")
         source_kind = st.radio(
-            "Source", ["run", "pickle", "excel"],
+            "Source", ["run", "pickle"],
             format_func={"run": "New simulation",
-                         "pickle": "Saved pickle (full)",
-                         "excel": "Saved Excel (reduced)"}.get)
-        if source_kind == "run":
-            model = pg_run.render_sidebar()
-        else:
-            model = select_saved_result(source_kind)
+                         "pickle": "Saved pickle"}.get)
+        model = select_saved_result() if source_kind == "pickle" else None
+
+    names = ["Overview", "Single Batch", "Full Cultivation", "Parameters",
+             "Optimization"]
+    if source_kind == "run":
+        names.insert(0, "Setup")
+    tabs = dict(zip(names, st.tabs(names)))
+
+    if source_kind == "run":
+        # The inputs are read first, so that the run button sees their values.
+        with tabs["Setup"]:
+            summary = st.container()
+            choice, setup_tabs = pg_run.select_setup()
+            defaults = pg_run.load_defaults(
+                choice.cell_set, choice.reactor, choice.mode.name)
+            changes, rows = pg_setup.render(
+                defaults, choice.mode, choice.cell_set, choice.gas_controller,
+                choice.feed, choice.perfusion, list(pg_run.CELL_SETS),
+                setup_tabs, summary)
+        with st.sidebar:
+            model = pg_run.render_run(choice, changes, len(rows))
 
     if model is None:
-        st.info("Choose the settings in the sidebar, then select **Run simulation**.",
-                icon="ℹ️")
+        for name, tab in tabs.items():
+            if name != "Setup":
+                tab.info("Choose the settings in the Setup tab, then select "
+                         "**Run simulation** in the sidebar.", icon="ℹ️")
         st.stop()
 
     # Loaded-file info and metadata, pinned to the bottom of the sidebar.
@@ -212,15 +228,9 @@ def main() -> None:
     import views.optimization as pg_optimization
     from views._ui import batch_selector
 
-    # ------------------------------------------------------------------
-    # Top-level tabs: Overview | Single Batch | Full Cultivation |
-    #                 Parameters | Optimization
-    # ------------------------------------------------------------------
-    tabs = st.tabs(
-        ["Overview", "Single Batch", "Full Cultivation", "Parameters",
-         "Optimization"]
-    )
-    tab_overview, tab_single_batch, tab_cumulative_batch, tab_params, tab_opt = tabs
+    tab_overview, tab_single_batch, tab_cumulative_batch, tab_params, tab_opt = (
+        tabs[name] for name in ("Overview", "Single Batch", "Full Cultivation",
+                                "Parameters", "Optimization"))
 
     with tab_overview:
         pg_overview.render(model)

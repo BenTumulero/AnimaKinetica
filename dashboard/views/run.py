@@ -1,25 +1,34 @@
-"""Run page: configure and run a new simulation from the sidebar."""
+"""Run page: the process choices, the run button, and the results download."""
 
 from __future__ import annotations
 
 import contextlib
 import io
 import tempfile
+import warnings
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 import streamlit as st
 
 from animakinetica import (
     CellCultureSimulation,
     FeedStrategy,
+    GasController,
     OperatingMode,
     PerfusionStrategy,
     SimulationParameters,
 )
+from animakinetica.core.parameters import ParameterValidationError
+from animakinetica.models.gas_controllers import (
+    allowed_gas_controllers,
+    default_gas_controller,
+)
 
 from sources import DashboardModel, PickleSource
+from views import setup
+from views.setup import LABELS
 
 FEED_MODES = {
     OperatingMode.BATCH_WITH_STARTUP_FEDBATCH,
@@ -48,36 +57,35 @@ CELL_SETS = {
     ],
 }
 
-# (parameter path, lowest, highest value the form accepts). These limits keep
-# the form away from values the model cannot handle; they are not validated
-# ranges for any cell line or reactor.
-CELL_FIELDS = [
-    ("cell_properties.td", 8.0, 120.0),
-    ("initial_conditions.X_inoc", 1e7, 1e10),
-    ("kinetics.IC50_Lac", 5.0, 200.0),
-    ("kinetics.IC50_Amm", 0.5, 30.0),
-]
-REACTOR_FIELDS = [
-    ("reactor.V_reactor", 1.0, 50000.0),
-    ("reactor.D_reactor", 0.05, 6.0),
-    ("reactor.d_impeller", 0.02, 3.0),
-    ("reactor.N_max", 15.0, 500.0),
-    ("reactor.DO_setpoint", 0.001, 0.2),
-]
-MEDIUM_FIELDS = [
-    ("initial_conditions.C_Glc_init", 0.1, 100.0),
-    ("initial_conditions.C_Gln_init", 0.1, 50.0),
-    ("initial_conditions.C_AA_init", 0.1, 100.0),
-]
-FEED_FIELDS = [
-    ("fed_batch.C_Glc_feed", 0.1, 500.0),
-    ("fed_batch.C_Gln_feed", 0.1, 200.0),
-    ("fed_batch.F_L0_specific", 0.0001, 0.2),
-]
-PERFUSION_FIELDS = [
-    ("perfusion.D_baseline", 0.001, 0.2),
-    ("perfusion.C_Glc_feed", 0.1, 500.0),
-]
+# Display label -> bundled reactor file; the stirred tank is in the base set.
+REACTORS = {
+    "Stirred tank, 2000 L": None,
+    "Bubble column, 2000 L": "reactors/bubble_column",
+    "Airlift, 2000 L": "reactors/airlift",
+    "Rocking bag, 10 L": "reactors/rocking_bag_10L",
+    "Rocking bag, 50 L": "reactors/rocking_bag_50L",
+    "Shake flask, 250 mL": "reactors/shake_flask",
+}
+FLASK_MODES = [OperatingMode.BATCH, OperatingMode.FEDBATCH,
+               OperatingMode.BATCH_WITH_STARTUP_FEDBATCH]
+
+ACTUATORS = {
+    GasController.CASCADE_N_FG_XO2: "Stirring, then gas flow, then O2",
+    GasController.CASCADE_N_FG: "Stirring, then gas flow",
+    GasController.CASCADE_FG_N_XO2: "Gas flow, then stirring, then O2",
+    GasController.CASCADE_XO2_N_FG: "O2, then stirring, then gas flow",
+    GasController.CASCADE_FG_XO2: "Gas flow, then O2",
+    GasController.CASCADE_XO2_FG: "O2, then gas flow",
+    GasController.CASCADE_ROCK_ANGLE_XO2: "Rocking rate, then angle, then O2",
+    GasController.FIXED: "No control (fixed settings)",
+}
+
+# Gas transfer model -> (gas_balance, gas_phase).
+GAS_MODELS = {
+    "Well-mixed gas": (1, "well_mixed"),
+    "Plug-flow bubbles": (1, "plug_flow"),
+    "Unlimited gas (inlet composition)": (0, "well_mixed"),
+}
 
 HORIZONS = {
     "One batch": {"number_of_batches": 1},
@@ -89,43 +97,6 @@ def _quiet(function: Callable, *args: Any, **kwargs: Any) -> Any:
     """Call a package function without its console output."""
     with contextlib.redirect_stdout(io.StringIO()):
         return function(*args, **kwargs)
-
-
-@st.cache_resource(show_spinner=False)
-def _load_defaults(cell_set: str, mode_name: str) -> SimulationParameters:
-    """Load the bundled parameters for a cell set and operating mode.
-
-    The object is shared between reruns: read it, never change it.
-    """
-    mode = OperatingMode[mode_name]
-    files = ["base_parameters", *CELL_SETS[cell_set]]
-    if mode in FEED_MODES:
-        files.append("operating_modes/fed_batch")
-    if mode in PERFUSION_MODES:
-        files.append("operating_modes/perfusion")
-    if mode is OperatingMode.CHEMOSTAT:
-        files.append("operating_modes/chemostat")
-    return _quiet(SimulationParameters.load_parameters, files)
-
-
-def _parameter_inputs(defaults: SimulationParameters, fields: list, key: str) -> dict:
-    """Render number inputs and return only the values that were changed."""
-    changed = {}
-    for path, low, high in fields:
-        parameter = defaults[path]
-        default = float(parameter)
-        value = st.number_input(
-            f"{parameter.name} ({parameter.unit})",
-            min_value=low,
-            max_value=high,
-            value=default,
-            step=default / 20,
-            format="%.4g",
-            key=f"run:{key}:{path}",
-        )
-        if value != default:
-            changed[path] = value
-    return changed
 
 
 def _export_zip(simulation: CellCultureSimulation) -> bytes:
@@ -141,74 +112,161 @@ def _export_zip(simulation: CellCultureSimulation) -> bytes:
     return buffer.getvalue()
 
 
-def render_sidebar() -> Optional[DashboardModel]:
-    """Render the simulation form and return the latest result, if any."""
-    mode = st.selectbox(
-        "Operating mode", list(OperatingMode),
-        index=list(OperatingMode).index(OperatingMode.FEDBATCH),
+class Setup(NamedTuple):
+    """The main choices, which decide what else can be set."""
+
+    mode: OperatingMode
+    reactor: str
+    cell_set: str
+    gas_controller: GasController
+    gas_model: str
+    feed: Optional[FeedStrategy]
+    perfusion: Optional[PerfusionStrategy]
+    horizon: str
+
+
+@st.cache_resource(show_spinner=False)
+def load_defaults(cell_set: str, reactor: str, mode_name: str) -> SimulationParameters:
+    """Load the bundled parameters for a cell set, reactor, and operating mode.
+
+    The object is shared between reruns: read it, never change it.
+    """
+    mode = OperatingMode[mode_name]
+    files = ["base_parameters", *CELL_SETS[cell_set]]
+    if REACTORS[reactor]:
+        files.append(REACTORS[reactor])
+    if mode in FEED_MODES:
+        files.append("operating_modes/fed_batch")
+    if mode in PERFUSION_MODES:
+        files.append("operating_modes/perfusion")
+    if mode is OperatingMode.CHEMOSTAT:
+        files.append("operating_modes/chemostat")
+    return _quiet(SimulationParameters.load_parameters, files)
+
+
+def _words(member) -> str:
+    return member.value.replace("_", " ")
+
+
+def select_setup() -> tuple[Setup, dict]:
+    """Create the input tabs and render the main choices in them.
+
+    Returns the choices and the tabs by name.
+    """
+    # The operating mode decides which tabs exist, and is itself chosen inside
+    # a tab. Its value is therefore read before the tabs are made.
+    state = st.session_state
+    reactor = state.setdefault("reactor", next(iter(REACTORS)))
+    flask = REACTORS[reactor] == "reactors/shake_flask"
+    modes = FLASK_MODES if flask else list(OperatingMode)
+    mode = state.get("operating_mode")
+    if mode not in modes:
+        mode = OperatingMode.FEDBATCH
+    state.operating_mode = mode
+
+    tabs = setup.open_tabs(mode in FEED_MODES, mode in PERFUSION_MODES)
+    with tabs[setup.REACTOR_TAB]:
+        st.markdown("**Process**")
+        first, second, third = st.columns(3)
+    first.selectbox("Reactor", list(REACTORS), key="reactor")
+    second.selectbox(
+        "Operating mode", modes, key="operating_mode",
         format_func=lambda m: m.value.replace("-", " ").capitalize(),
     )
-    cell_set = st.selectbox("Cell parameter set", list(CELL_SETS))
+    # The preset is chosen in the Cells tab.
+    cell_set = setup.base_preset(list(CELL_SETS))
+
+    defaults = load_defaults(cell_set, reactor, mode.name)
+    reactor_type = defaults.reactor.reactor_type
+    with tabs[setup.GAS_TAB]:
+        st.markdown("**Control and transfer model**")
+        control, transfer = st.columns(2)
+    controllers = list(allowed_gas_controllers(reactor_type))
+    gas_controller = control.selectbox(
+        "Gas control cascade", controllers,
+        index=controllers.index(default_gas_controller(defaults)),
+        format_func=ACTUATORS.get, key=f"gas_controller:{reactor_type}",
+        help="The order in which the settings are raised to hold dissolved oxygen.",
+    )
+    models = list(GAS_MODELS)
+    if reactor_type == "shake_flask":
+        models = models[:1]
+    elif reactor_type == "rocking_bag":
+        models = [models[0], models[2]]
+    phase = defaults.gas_transfer.gas_phase
+    plug = phase is not None and str(phase.value) == "plug_flow"
+    gas_model = transfer.selectbox(
+        "Gas transfer model", models, index=models.index(models[1] if plug else models[0]),
+        key=f"gas_model:{reactor_type}",
+    )
+    horizon = third.selectbox("Duration", list(HORIZONS))
     feed = perfusion = None
     if mode in FEED_MODES:
-        feed = st.selectbox(
+        feed = first.selectbox(
             "Feed strategy", list(FeedStrategy),
             index=list(FeedStrategy).index(FeedStrategy.EXPONENTIAL),
-            format_func=lambda s: s.value.replace("_", " "),
+            format_func=_words,
         )
     if mode in PERFUSION_MODES:
-        perfusion = st.selectbox(
-            "Perfusion strategy", list(PerfusionStrategy),
-            format_func=lambda s: s.value.replace("_", " "),
-        )
-    horizon = st.selectbox("Duration", list(HORIZONS))
+        perfusion = second.selectbox(
+            "Perfusion strategy", list(PerfusionStrategy), format_func=_words)
+    choice = Setup(mode, reactor, cell_set, gas_controller, gas_model, feed,
+                   perfusion, horizon)
+    return choice, tabs
 
-    defaults = _load_defaults(cell_set, mode.name)
-    groups = [("Cells", CELL_FIELDS), ("Reactor", REACTOR_FIELDS),
-              ("Medium", MEDIUM_FIELDS)]
-    if feed is not None:
-        groups.append(("Feed", FEED_FIELDS))
-    if perfusion is not None:
-        groups.append(("Perfusion", PERFUSION_FIELDS))
-    changes: dict = {}
-    for title, fields in groups:
-        with st.expander(title):
-            changes |= _parameter_inputs(defaults, fields, f"{mode.name}:{cell_set}")
 
-    def current(path: str) -> float:
-        return changes.get(path, float(defaults[path]))
+def render_run(choice: Setup, changes: dict, n_changed: int) -> Optional[DashboardModel]:
+    """Render the run button and return the latest result, if any."""
+    defaults = load_defaults(choice.cell_set, choice.reactor, choice.mode.name)
+    balance, phase = GAS_MODELS[choice.gas_model]
+    modifications = dict(changes)
+    if defaults.gas_transfer.gas_balance is not None:
+        modifications["gas_transfer.gas_balance"] = balance
+    if defaults.gas_transfer.gas_phase is not None:
+        modifications["gas_transfer.gas_phase"] = phase
 
-    problems = []
-    if current("reactor.d_impeller") >= current("reactor.D_reactor"):
-        problems.append("The impeller diameter must be smaller than the reactor diameter.")
-    if current("reactor.N_max") < float(defaults["reactor.N_min"]):
-        problems.append("The maximum stirrer speed is below the minimum stirrer speed.")
-    for problem in problems:
+    parameters, problem = None, None
+    try:
+        parameters = _quiet(defaults.create_modified_parameter_object, modifications)
+        parameters.validate()
+    except (ParameterValidationError, ValueError, ZeroDivisionError) as exc:
+        problem = str(exc)
+        for path, label in sorted(LABELS.items(), key=lambda item: -len(item[0])):
+            problem = problem.replace(path, label.lower())
         st.error(problem)
 
-    setup = (mode, cell_set, feed, perfusion, horizon, tuple(sorted(changes.items())))
-    if st.button("Run simulation", type="primary", disabled=bool(problems)):
+    st.caption(f"{n_changed} changed from the preset.")
+    state = (choice, tuple(sorted(changes.items())))
+    if st.button("Run simulation", type="primary", disabled=problem is not None):
         st.session_state.pop("run_result", None)
         try:
-            with st.spinner("Running the simulation"):
+            with st.spinner("Running the simulation"), \
+                    warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", UserWarning)
                 simulation = _quiet(
                     CellCultureSimulation,
-                    parameters=_quiet(defaults.create_modified_parameter_object, changes),
-                    operating_mode=mode,
-                    feed_strategy=feed,
-                    perfusion_strategy=perfusion,
+                    parameters=parameters,
+                    gas_controller=choice.gas_controller,
+                    operating_mode=choice.mode,
+                    feed_strategy=choice.feed,
+                    perfusion_strategy=choice.perfusion,
                 )
-                _quiet(simulation.run_simulation, **HORIZONS[horizon])
+                _quiet(simulation.run_simulation, **HORIZONS[choice.horizon])
                 model = PickleSource().from_object(simulation, name="New simulation")
-                st.session_state.run_result = (setup, model, _export_zip(simulation))
+                notes = list(dict.fromkeys(
+                    str(w.message) for w in caught if w.category is UserWarning))
+                st.session_state.run_result = (
+                    state, model, _export_zip(simulation), notes)
         except Exception as exc:  # noqa: BLE001 - surface model errors clearly
             st.error(f"The simulation failed: {exc}")
 
     if "run_result" not in st.session_state:
         return None
-    run_setup, model, archive = st.session_state.run_result
-    if run_setup != setup:
+    run_state, model, archive, notes = st.session_state.run_result
+    if run_state != state:
         st.warning("The settings changed after this run. Run again to update the results.")
+    for note in notes:
+        st.warning(note)
     st.download_button("Download results (Excel, parameters, pickle)", archive,
                        "animakinetica_run.zip", "application/zip")
     return model

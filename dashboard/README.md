@@ -10,46 +10,51 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
 - **Optimization**: after a new simulation, the Optimization tab can vary medium,
   feed, and perfusion settings within limits you set. It warns when no tested
   combination met the package's process criteria.
-- **New simulation**: set the operating mode, cell parameter set, strategies, and
-  key cell, reactor, medium, feed, and perfusion parameters in the sidebar, run
-  the simulation, and download the Excel, parameter, and pickle export as a zip
-  file. The form limits its inputs to values the model can handle; these limits
-  are not validated ranges. The package itself does not check parameter values.
-- **Pickle backend**: loads `SimulationData` pickles produced by
+- **New simulation**: set up the process in the Setup tab, select **Run
+  simulation** in the sidebar, and download the Excel, parameter, and pickle
+  export as a zip file.
+- **Setup tab**: choose the reactor, operating mode, duration, and feed and
+  perfusion strategies under Reactor & operation, and the gas control cascade
+  and gas transfer model under Gas and pH. Only the parameters
+  that act in that process are offered, with sliders for bounded values and
+  derived numbers such as volumes and % air saturation. A table lists what
+  differs from the preset. The cell preset is chosen in the Cells tab; it
+  changes to "Custom" when a cell value is edited. The limits of the form are not validated ranges. The
+  package rejects physically impossible values.
+- **Saved results**: loads `SimulationData` pickles produced by
   `sim.data.save(...)` / `sim.data.save_pickle(...)` (also accepts full
   `CellCultureSimulation` pickles) and delegates all plotting to the
   package's Plotly visualizations.
-- **Excel backend**: loads `.xlsx` workbooks produced by
-  `sim.data.save(file_format="excel")`. Provides KPI cards (metric labels
-  are mapped back to canonical summary-stat keys), cultivation summary,
-  per-batch state trajectories (Plotly Express), and the raw CHON closure
-  report sheets. Controller/kinetic panels degrade gracefully with
-  informative placeholders.
 - **Graceful degradation**: pages check capability flags, so
-  pickles without detailed traces and Excel exports render
-  placeholders instead of crashing.
+  pickles without detailed traces render placeholders instead of
+  crashing.
 
 ### Pages
 
 The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 (intra-batch) views from cumulative, process-level (multi-batch) views.
 
-| Tab | Sub-tab | Pickle backend | Excel backend |
-|---|---|---|---|
-| Overview | — | KPI cards, summary statistics table | KPI cards (label→key mapped), summary table |
-| Single Batch | Cells and growth | Cell density, growth rate, nutrient and inhibition factors | Cell density |
-| | Nutrients and metabolites | Concentrations with specific uptake, production, and gas-exchange rates | Concentrations |
-| | Volume and flows | Volume, inflows, and continuous outflows | Volume |
-| | Oxygen, mixing and heat | Dissolved O₂, transfer against demand, kLa, stirring, power, gas supply, heat | Placeholder (traces not in export) |
-| | CO₂, pH and osmolality | pH, CO₂ production against removal, dissolved carbon, osmolality, base/acid | Placeholder (traces not in export) |
-| | Stoichiometry | Yields, as a table when constant | Placeholder (traces not in export) |
-| | Response curves | Kinetic response curves, shaded over the range the batch visited | Placeholder (needs pickle) |
-| Full Cultivation | Batch comparison | Bars per batch and summary table | Bars per batch and summary table |
-| | Profiles | Campaign profiles with a variable picker | Placeholder (figure needs pickle) |
-| | Harvest and losses | Harvested and lost biomass, outlet volumes | Placeholder (figure needs pickle) |
-| | Resource use | Cumulative medium, base, gas, and heat | Placeholder (figure needs pickle) |
-| | Balances | Inlet, outlet, and net amount per compound | Placeholder (figure needs pickle) |
-| | CHON closure | Interactive CHON closure computation | Raw closure report sheets |
+| Tab | Sub-tab | Content |
+|---|---|---|
+| Setup | Cells | Cell preset, growth, inhibition, size and composition |
+| | Reactor & operation | Reactor, operating mode, duration, feed and perfusion strategy, vessel |
+| | Gas and pH | Gas control cascade, gas transfer model and values, gas supply, pH |
+| | Medium | Starting medium and schedule |
+| | Feed, Perfusion | Feed and perfusion values, when the operating mode uses them |
+| Overview | — | KPI cards, summary statistics table |
+| Single Batch | Cells and growth | Cell density, growth rate, nutrient and inhibition factors |
+| | Nutrients and metabolites | Concentrations with specific uptake, production, and gas-exchange rates |
+| | Volume and flows | Volume, inflows, and continuous outflows |
+| | Oxygen, mixing and heat | Dissolved O₂, transfer against demand, kLa, stirring, power, gas supply, heat |
+| | CO₂, pH and osmolality | pH, CO₂ production against removal, dissolved carbon, osmolality, base/acid |
+| | Stoichiometry | Yields, as a table when constant |
+| | Response curves | Kinetic response curves, shaded over the range the batch visited |
+| Full Cultivation | Batch comparison | Bars per batch and summary table |
+| | Profiles | Campaign profiles with a variable picker |
+| | Harvest and losses | Harvested and lost biomass, outlet volumes |
+| | Resource use | Cumulative medium, base, gas, and heat |
+| | Balances | Inlet, outlet, and net amount per compound |
+| | CHON closure | Interactive CHON closure computation |
 
 Shaded backgrounds in the Single Batch figures mark the cultivation phases.
 Dotted lines in the Full Cultivation figures mark batch ends.
@@ -74,16 +79,17 @@ streamlit run dashboard/app.py
 ```
 
 To run a simulation, keep **New simulation** selected in the sidebar, adjust the
-settings, and select **Run simulation**. The results fill the same tabs as a
+settings in the Setup tab, and select **Run simulation**. The results fill the same tabs as a
 saved file.
 
 To open a saved result:
 
-1. In the sidebar, select **Saved pickle** or **Saved Excel**. Excel workbooks
-   can also be uploaded; pickles cannot, because opening one can run code.
-2. Set the search directory (defaults to `export/simulations/`).
-3. Pick a result file — pickles saved by `sim.data.save()` (inside
-   timestamped export folders) or `save_pickle()` are found recursively.
+1. In the sidebar, select **Saved pickle**.
+2. Set the search directory and pick a result file. Pickles saved by
+   `sim.data.save()` or `save_pickle()` are found recursively.
+
+The browser version (`build_web.py`) offers a file upload instead. A server does
+not, because opening a pickle can run code.
 
 ## Notes
 

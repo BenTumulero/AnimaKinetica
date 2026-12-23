@@ -15,8 +15,8 @@ def render(model, batch_number: int) -> None:
     """
     data = model.simulation_data
     if data is None or not hasattr(data, "plot_response_curves"):
-        st.info("Response curves need the kinetic model, which an Excel export "
-                "does not contain. Load a SimulationData pickle instead.")
+        st.info("Response curves need the kinetic model, which this result "
+                "does not contain.")
         return
     try:
         figure = data.plot_response_curves(batch_number)

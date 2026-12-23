@@ -84,7 +84,7 @@ class PickleSource:
                     phases=self._describe_phases(batch),
                     t_points=batch.t_points,
                     y_points=batch.y_points,
-                    has_controller_traces=self._has_traces(batch, "N_list", "kLa_list"),
+                    has_controller_traces=self._has_traces(batch, "Fg_list", "kLa_list"),
                     has_kinetic_traces=self._has_traces(batch, "mu_list", "NF_list"),
                     has_stoich_yields=self._has_traces(batch, "Y_Glc_X_list"),
                 )

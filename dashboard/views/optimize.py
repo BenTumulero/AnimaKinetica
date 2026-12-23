@@ -12,7 +12,8 @@ from animakinetica import CellCultureSimulation
 from animakinetica.analysis.optimization import OptimizationManager
 
 from sources import DashboardModel, PickleSource
-from views.run import FEED_FIELDS, MEDIUM_FIELDS, PERFUSION_FIELDS, _quiet
+from views.run import _quiet
+from views.setup import FEED_FIELDS, MEDIUM_FIELDS, PERFUSION_FIELDS
 
 # Candidates that break one of the package's process criteria score 1000 or
 # more; valid candidates score the negated objective.
@@ -36,6 +37,7 @@ def _baseline(source: CellCultureSimulation) -> CellCultureSimulation:
         simulation = _quiet(
             CellCultureSimulation,
             parameters=source.parameters,
+            gas_controller=source.gas_controller,
             operating_mode=source.operating_mode,
             feed_strategy=source.feed_strategy,
             perfusion_strategy=source.perfusion_strategy,

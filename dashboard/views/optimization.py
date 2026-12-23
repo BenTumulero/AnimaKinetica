@@ -52,7 +52,7 @@ def _unavailable_message(model: DashboardModel) -> str:
         )
     return (
         "Optimization data is not available for this result type "
-        "(Excel exports contain no optimization information)."
+        "(it contains no optimization information)."
     )
 
 

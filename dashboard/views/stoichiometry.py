@@ -13,8 +13,7 @@ def render(model: DashboardModel, batch_number: int) -> None:
     if not model.capabilities.has_stoich_yields:
         st.info(
             "Stoichiometric yield trajectories (Y_*) are not available. This "
-            "typically means that detailed traces were not stored, or that "
-            "the data source is an Excel export.",
+            "typically means that detailed traces were not stored.",
             icon="ℹ️",
         )
         return

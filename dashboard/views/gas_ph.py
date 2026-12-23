@@ -13,8 +13,7 @@ def render_gas(model: DashboardModel, batch_number: int) -> None:
     if not model.capabilities.has_controller_traces:
         st.info(
             "Gas-transfer, mixing, and heat traces are not available. This "
-            "typically means that detailed traces were not stored, or that "
-            "the data source is an Excel export.",
+            "typically means that detailed traces were not stored.",
             icon="ℹ️",
         )
         return
@@ -32,8 +31,7 @@ def render_ph(model: DashboardModel, batch_number: int) -> None:
     if not model.capabilities.has_controller_traces:
         st.info(
             "CO₂, osmolality, and base-addition traces are not available. "
-            "This typically means that detailed traces were not stored, "
-            "or that the data source is an Excel export.",
+            "This typically means that detailed traces were not stored.",
             icon="ℹ️",
         )
         return

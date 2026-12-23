@@ -2,12 +2,7 @@
 
 This module is app-local glue code — it is deliberately NOT part of the
 `animakinetica` package. The dashboard is a pure consumer of the package's
-public API. The abstraction normalizes two backends:
-
-- Pickle backend: `SimulationData` pickles (full fidelity, all Plotly
-  figures delegated to the package's `analysis` modules).
-- Excel backend (future): exported `.xlsx` workbooks (reduced fidelity:
-  KPIs, batch summaries, and state trajectories only).
+public API. It turns pickled results, and new runs, into one view model.
 
 Pages consume a `DashboardModel` and check `CapabilityFlags` to degrade
 gracefully when data is unavailable.
@@ -70,8 +65,6 @@ class BatchView:
     has_controller_traces: bool = False
     has_kinetic_traces: bool = False
     has_stoich_yields: bool = False
-    # Excel backend: the per-batch time-series table (long format, one row
-    # per time point, labeled columns). Used for Plotly Express line plots.
     time_series_df: Optional[Any] = None
 
 
@@ -81,18 +74,18 @@ class DashboardModel:
 
     name: str                                   # Display name (file stem)
     source_path: Optional[Path]                 # Original file; None for a new run
-    source_kind: str                            # "pickle" | "excel"
+    source_kind: str                            # "pickle"
     capabilities: CapabilityFlags = field(default_factory=CapabilityFlags)
     metadata: Dict[str, Any] = field(default_factory=dict)
     summary_stats: Dict[str, Any] = field(default_factory=dict)
     batches: List[BatchView] = field(default_factory=list)
     # Pickle backend only: the live SimulationData object, used for lazy
-    # plotting via the package's public API. Excel backend leaves this None.
+    # plotting via the package's public API.
     simulation_data: Optional[Any] = None
     # Pickle backend only: the live CellCultureSimulation object when the
     # pickle contains a full simulation (needed for optimization results).
     simulation_object: Optional[Any] = None
-    # Backend-specific extras (e.g. Excel: cultivation/closure/totals sheets).
+    # Backend-specific extras (unused).
     extra: Dict[str, Any] = field(default_factory=dict)
 
     @property

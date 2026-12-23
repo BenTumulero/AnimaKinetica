@@ -42,6 +42,8 @@ __all__ = [
     "AirliftControllerModel",
     "create_gas_controller_model",
     "default_gas_controller",
+    "allowed_gas_controllers",
+    "cascade_order",
 ]
 
 
@@ -559,6 +561,20 @@ class AirliftControllerModel(BubbleColumnControllerModel):
 
     def _sparged_velocity(self, Fg: float, V: float) -> float:
         return self.transfer.riser_gas_velocity(Fg, V)
+
+
+def allowed_gas_controllers(reactor_type: str) -> tuple:
+    """Return the gas controllers that fit a reactor type."""
+    return _ALLOWED_CONTROLLERS.get(reactor_type, ())
+
+
+def cascade_order(controller_type: GasController) -> tuple:
+    """Return the actuators a controller uses, in order.
+
+    Names are ``"N"``, ``"Fg"``, ``"y_O2"``, and ``"angle"``. Actuators that are
+    not listed stay at their minimum.
+    """
+    return _CASCADE_ORDERS[controller_type]
 
 
 def default_gas_controller(params: SimulationParameters) -> GasController:

@@ -1,0 +1,472 @@
+"""Setup tab: the parameters that apply to the chosen process, and what changed."""
+
+from __future__ import annotations
+
+import math
+from typing import Callable, NamedTuple, Optional
+
+import streamlit as st
+
+from animakinetica import (
+    FeedStrategy,
+    GasController,
+    OperatingMode,
+    PerfusionStrategy,
+    SimulationParameters,
+)
+from animakinetica.models.gas_controllers import cascade_order
+
+STIRRED, FLASK, BAG, COLUMN, AIRLIFT = (
+    "stirred_tank", "shake_flask", "rocking_bag", "bubble_column", "airlift")
+
+
+class Field(NamedTuple):
+    """One input. ``low`` and ``high`` keep the form away from values the model
+    cannot handle; they are not validated ranges for any cell line or reactor.
+    """
+
+    path: str
+    label: str
+    low: float
+    high: float
+    slider: bool = True
+    reactors: tuple = (STIRRED, FLASK, BAG, COLUMN, AIRLIFT)
+    linked: tuple = ()  # further paths that always take the same value
+
+
+SPARGED_VESSELS = (STIRRED, COLUMN, AIRLIFT)
+
+GROWTH_FIELDS = [
+    Field("cell_properties.td", "Doubling time", 8, 120),
+    Field("initial_conditions.X_inoc", "Inoculum concentration", 1e7, 1e10, False),
+    Field("kinetics.t_lag", "Lag phase duration", 0, 72),
+    Field("kinetics.K_Glc", "Glucose Monod constant", 0.01, 5),
+    Field("kinetics.K_Gln", "Glutamine Monod constant", 0.01, 2),
+    Field("kinetics.K_O2", "Oxygen Monod constant", 1e-7, 0.05, False),
+]
+INHIBITION_FIELDS = [
+    Field("kinetics.IC50_Lac", "Lactate IC50", 5, 200),
+    Field("kinetics.IC100_Lac", "Lactate IC100", 5, 400),
+    Field("kinetics.IC50_Amm", "Ammonia IC50", 0.5, 30),
+    Field("kinetics.IC100_Amm", "Ammonia IC100", 0.5, 60),
+    Field("kinetics.IC50_CO2", "CO2 IC50", 1, 20),
+    Field("kinetics.IC100_CO2", "CO2 IC100", 1, 30),
+    Field("kinetics.n_CO2", "CO2 inhibition exponent", 0, 5),
+    Field("kinetics.IC50_O2", "Oxygen IC50", 0.02, 1),
+    Field("kinetics.n_O2", "Oxygen inhibition exponent", 0, 5),
+    Field("kinetics.IC50_Osm", "Osmolality IC50", 300, 800),
+    Field("kinetics.IC100_Osm", "Osmolality IC100", 300, 1000),
+]
+BODY_FIELDS = [
+    Field("cell_properties.cell_diameter", "Cell diameter", 5, 40),
+    Field("cell_properties.cell_density", "Cell density", 1.0, 1.2),
+    Field("cell_properties.wet_cell_mass", "Wet cell mass", 1e-10, 1e-8, False),
+    Field("cell_properties.dry_mass_fraction", "Dry mass fraction", 0.05, 0.6),
+    Field("cell_properties.protein_fraction", "Protein fraction of dry mass", 0.0, 1.0),
+    Field("cell_properties.lipid_fraction", "Lipid fraction of dry mass", 0.0, 1.0),
+    Field("cell_properties.carbohydrate_fraction", "Carbohydrate fraction of dry mass", 0.0, 1.0),
+    Field("cell_properties.nucleic_acid_fraction", "Nucleic acid fraction of dry mass", 0.0, 1.0),
+    Field("cell_properties.Xv_min", "Lowest viable cell concentration", 1e7, 1e10, False),
+    Field("cell_properties.X_viscosity_limit", "Highest cell concentration (viscosity)",
+          1e10, 1e12, False),
+]
+VESSEL_FIELDS = [
+    Field("reactor.V_reactor", "Reactor volume", 0.05, 100000, False),
+    Field("reactor.D_reactor", "Vessel diameter", 0.03, 10, False),
+    Field("reactor.d_impeller", "Impeller diameter", 0.01, 5, False, (STIRRED,)),
+    Field("reactor.power_number", "Impeller power number", 0.1, 12, True, (STIRRED,)),
+    Field("reactor.max_fill_fraction", "Maximum fill fraction", 0.05, 0.9),
+    Field("reactor.batch_init_fraction", "Initial volume as fraction of maximum", 0.05, 1.0),
+    Field("reactor.shaking_diameter", "Shaking diameter", 1, 10, True, (FLASK,)),
+    Field("reactor.riser_area_fraction", "Riser area fraction", 0.1, 0.9, True, (AIRLIFT,)),
+    Field("reactor.loop_loss_coefficient", "Loop loss coefficient", 1, 50, True, (AIRLIFT,)),
+]
+TRANSFER_FIELDS = [
+    Field("reactor.P_operating", "Headspace pressure", 0.8, 3.0),
+    Field("reactor.closure_transfer_coefficient", "Closure transfer coefficient",
+          1e-7, 1e-3, False, (FLASK,)),
+    Field("reactor.medium_osmolality", "Medium osmolality (for kLa)", 0.1, 1.0, True, (FLASK,)),
+    Field("reactor.bubble_diameter", "Bubble diameter", 0.0005, 0.01, True, (COLUMN, AIRLIFT)),
+    Field("gas_transfer.k_L_O2", "Liquid film coefficient k_L", 2e-5, 1e-3, False,
+          (COLUMN, AIRLIFT)),
+    Field("gas_transfer.bubble_rise_velocity", "Bubble rise velocity", 0.05, 0.5, True,
+          (COLUMN, AIRLIFT)),
+]
+GAS_FIELDS = [
+    Field("reactor.N_min", "Minimum stirrer speed", 0, 300, True, (STIRRED,)),
+    Field("reactor.N_max", "Maximum stirrer speed", 5, 500, True, (STIRRED,)),
+    Field("reactor.N_min", "Minimum rocking rate", 0, 45, True, (BAG,)),
+    Field("reactor.N_max", "Maximum rocking rate", 2, 45, True, (BAG,)),
+    Field("reactor.N_max", "Shaking frequency", 50, 400, True, (FLASK,), ("reactor.N_min",)),
+    Field("reactor.angle_min", "Minimum rocking angle", 1, 15, True, (BAG,)),
+    Field("reactor.angle_max", "Maximum rocking angle", 1, 15, True, (BAG,)),
+    Field("reactor.Fg_min", "Minimum gas flow", 0.0, 10, True, SPARGED_VESSELS),
+    Field("reactor.Fg_max", "Maximum gas flow", 0.01, 10, True, SPARGED_VESSELS),
+    Field("reactor.Fg_min", "Headspace gas flow", 0.01, 10, True, (BAG,)),
+    Field("reactor.y_O2_min", "Minimum inlet O2 fraction", 0.05, 1, True,
+          (STIRRED, BAG, COLUMN, AIRLIFT)),
+    Field("reactor.y_O2_max", "Maximum inlet O2 fraction", 0.05, 1, True,
+          (STIRRED, BAG, COLUMN, AIRLIFT)),
+    Field("reactor.y_CO2_min", "Minimum inlet CO2 fraction", 0.0, 0.3, True,
+          (STIRRED, BAG, COLUMN, AIRLIFT)),
+    Field("reactor.y_CO2_max", "Maximum inlet CO2 fraction", 0.0, 0.3, True,
+          (STIRRED, BAG, COLUMN, AIRLIFT)),
+    Field("reactor.y_CO2_min", "Incubator CO2 fraction", 0.0, 0.15, True, (FLASK,),
+          ("reactor.y_CO2_max",)),
+    Field("reactor.DO_setpoint", "Dissolved oxygen setpoint", 0.001, 0.2, True,
+          (STIRRED, BAG, COLUMN, AIRLIFT)),
+    Field("reactor.pH_setpoint", "pH setpoint", 6.0, 8.0),
+    Field("reactor.pH_tolerance", "pH tolerance", 0.01, 1.0),
+    Field("acid_base_properties.D_base_max", "Maximum base addition rate", 0.0, 0.05),
+    Field("acid_base_properties.D_acid_max", "Maximum acid addition rate", 0.0, 0.05),
+]
+MEDIUM = [
+    Field("initial_conditions.C_Glc_init", "Glucose", 0.1, 100),
+    Field("initial_conditions.C_Gln_init", "Glutamine", 0.1, 50),
+    Field("initial_conditions.C_AA_init", "Other amino acids", 0.1, 100),
+    Field("initial_conditions.C_Lac_init", "Lactate", 0.0, 50),
+    Field("initial_conditions.C_Amm_init", "Ammonia", 0.0, 10),
+    Field("initial_conditions.C_CT_init", "Total carbonate", 0.0, 60),
+    Field("initial_conditions.osm_bg_init", "Background osmolality", 100, 400),
+]
+SCHEDULE_FIELDS = [
+    Field("process_schedule.max_culture_age", "Maximum culture age", 2, 120),
+    Field("process_schedule.yearly_uptime", "Yearly uptime", 30, 365),
+]
+FEED = [
+    Field("reactor.F_L_max_specific", "Highest feed or perfusion rate", 0.01, 0.5),
+    Field("fed_batch.r", "Exponential feed rate", 0.0, 0.1),
+    Field("fed_batch.feed_slope", "Linear feed increase", 0.0, 1.0),
+    Field("fed_batch.CSFR", "Cell-specific feed rate", 1e-13, 1e-10, False),
+    Field("fed_batch.C_Glc_setpoint", "Glucose setpoint", 0.1, 30),
+    Field("fed_batch.C_Glc_setpoint_Kp", "Setpoint controller gain", 0.0, 2.0),
+    Field("fed_batch.C_Glc_setpoint_deadband", "Setpoint deadband", 0.0, 1.0),
+    Field("fed_batch.C_Glc_batch_trigger", "Glucose level that starts feeding", 0.1, 30),
+    Field("chemostat.Xv_chemostat_trig", "Cell concentration that starts the chemostat",
+          1e8, 1e11, False),
+    Field("fed_batch.C_Glc_feed", "Glucose in feed", 0.1, 500),
+    Field("fed_batch.C_Gln_feed", "Glutamine in feed", 0.1, 200),
+    Field("fed_batch.C_AA_feed", "Amino acids in feed", 0.1, 500),
+    Field("fed_batch.F_L0_specific", "Initial specific feed rate", 0.0001, 0.2),
+    Field("fed_batch.osm_bg_feed", "Feed background osmolality", 100, 400),
+]
+CHEMOSTAT_FIELDS = [
+    Field("chemostat.D", "Dilution rate", 0.001, 0.1),
+    Field("chemostat.C_Glc_feed", "Glucose in chemostat feed", 0.1, 500),
+    Field("chemostat.C_Gln_feed", "Glutamine in chemostat feed", 0.1, 200),
+    Field("chemostat.C_AA_feed", "Amino acids in chemostat feed", 0.1, 500),
+]
+PERFUSION = [
+    Field("reactor.F_L_max_specific", "Highest perfusion rate", 0.01, 0.5),
+    Field("perfusion.D_baseline", "Baseline perfusion rate", 0.001, 0.2),
+    Field("perfusion.D_1_multiplier", "First step, times baseline", 1.0, 10),
+    Field("perfusion.D_2_multiplier", "Second step, times baseline", 1.0, 10),
+    Field("perfusion.k_Lac", "Lactate controller gain", 0.0, 1.0),
+    Field("perfusion.k_Amm", "Ammonia controller gain", 0.0, 1.0),
+    Field("perfusion.C_Glc_setpoint", "Glucose setpoint in perfusion", 0.1, 30),
+    Field("perfusion.C_Glc_setpoint_Kp", "Perfusion setpoint controller gain", 0.0, 2.0),
+    Field("perfusion.C_Glc_setpoint_deadband", "Perfusion setpoint deadband", 0.0, 1.0),
+    Field("perfusion.C_Lac_pf_trig", "Lactate level that starts perfusion", 1, 50),
+    Field("perfusion.C_Amm_pf_trig", "Ammonia level that starts perfusion", 0.5, 20),
+    Field("perfusion.Xv_pf_trig", "Cell concentration that starts perfusion", 1e8, 1e11, False),
+    Field("perfusion.Xv_harvest_stop", "Cell concentration that ends perfusion",
+          1e9, 5e11, False),
+    Field("perfusion.min_perfusion_runtime_h", "Shortest perfusion time", 0, 240),
+    Field("perfusion.B", "Bleed rate", 0.0, 0.1),
+    Field("perfusion.eff_separator", "Cell retention efficiency", 0.5, 1.0),
+    Field("perfusion.CSPR", "Cell-specific perfusion rate", 1e-12, 1e-10, False),
+    Field("perfusion.C_Glc_feed", "Glucose in perfusion medium", 0.1, 500),
+    Field("perfusion.C_Gln_feed", "Glutamine in perfusion medium", 0.1, 200),
+    Field("perfusion.C_AA_feed", "Amino acids in perfusion medium", 0.1, 500),
+]
+
+_F, _P = FeedStrategy, PerfusionStrategy
+_RATE_BASED = (_F.CONSTANT, _F.EXPONENTIAL, _F.LINEAR)
+_BASELINE_BASED = (_P.CONSTANT, _P.TOXICITY_BASED_STEP, _P.TOXICITY_BASED_PROPORTIONAL)
+
+# Values that only act with these strategies or operating modes.
+FEED_STRATEGY_ONLY = {
+    "fed_batch.F_L0_specific": _RATE_BASED,
+    "fed_batch.r": (_F.EXPONENTIAL,),
+    "fed_batch.feed_slope": (_F.LINEAR,),
+    "fed_batch.CSFR": (_F.CSFR,),
+    **{f"fed_batch.C_Glc_setpoint{end}": (_F.GLUCOSE_SETPOINT,)
+       for end in ("", "_Kp", "_deadband")},
+}
+PERFUSION_STRATEGY_ONLY = {
+    "perfusion.D_baseline": _BASELINE_BASED,
+    "perfusion.D_1_multiplier": (_P.TOXICITY_BASED_STEP,),
+    "perfusion.D_2_multiplier": (_P.TOXICITY_BASED_STEP,),
+    "perfusion.k_Lac": (_P.TOXICITY_BASED_PROPORTIONAL,),
+    "perfusion.k_Amm": (_P.TOXICITY_BASED_PROPORTIONAL,),
+    "perfusion.CSPR": (_P.CSPR,),
+    **{f"perfusion.C_Glc_setpoint{end}": (_P.GLUCOSE_SETPOINT,)
+       for end in ("", "_Kp", "_deadband")},
+}
+_FED_PERFUSION = (OperatingMode.CONCENTRATED_FEDBATCH, OperatingMode.CONTINUOUS_PERFUSION)
+MODE_ONLY = {
+    "perfusion.B": (OperatingMode.CONTINUOUS_PERFUSION,),
+    "perfusion.C_Lac_pf_trig": _FED_PERFUSION,
+    "perfusion.C_Amm_pf_trig": _FED_PERFUSION,
+    "perfusion.Xv_pf_trig": _FED_PERFUSION,
+    "perfusion.Xv_harvest_stop": (OperatingMode.CONCENTRATED_FEDBATCH,),
+    "perfusion.min_perfusion_runtime_h": (OperatingMode.CONCENTRATED_FEDBATCH,),
+}
+
+# Molar masses (g/mol) for showing concentrations in g/L as well.
+MOLAR_MASS = {"Glc": 180.16, "Gln": 146.15, "Lac": 89.07}
+
+
+def _hint(path: str, value: float, current, reactor: str,
+          mode: OperatingMode) -> Optional[str]:
+    """Return a derived number to show under an input, if it has one.
+
+    ``current`` gives the present value of another parameter.
+    """
+    if path == "reactor.DO_setpoint":
+        saturation = current("shared_medium_properties.C_O2")
+        return f"{100 * value / saturation:.3g} % of air saturation at 1 atm"
+    if path in ("reactor.max_fill_fraction", "reactor.batch_init_fraction"):
+        volume = current("reactor.max_fill_fraction") * current("reactor.V_reactor")
+        if path == "reactor.batch_init_fraction":
+            return f"Initial volume: {value * volume:,.4g} L"
+        area = math.pi * current("reactor.D_reactor") ** 2 / 4
+        text = f"Maximum culture volume: {volume:,.4g} L"
+        if mode is OperatingMode.BATCH:
+            text += " (a batch starts at this volume)"
+        if reactor in SPARGED_VESSELS:
+            text += f", liquid height {volume / 1000 / area:.3g} m"
+        return text
+    if path == "cell_properties.td":
+        return f"Maximum growth rate: {math.log(2) / value:.3g} 1/h"
+    if path == "initial_conditions.X_inoc":
+        return f"{value / 1e9:.3g} million cells/mL"
+    if path.startswith("initial_conditions.C_") and path.split("_")[-2] in MOLAR_MASS:
+        return f"{value * MOLAR_MASS[path.split('_')[-2]] / 1000:.3g} g/L"
+    if path == "reactor.N_max" and reactor == STIRRED:
+        return f"Tip speed: {math.pi * current('reactor.d_impeller') * value / 60:.3g} m/s"
+    volume = current("reactor.max_fill_fraction") * current("reactor.V_reactor")
+    if path in ("reactor.Fg_min", "reactor.Fg_max"):
+        return f"{value * volume / 60:.3g} L/min at the maximum culture volume"
+    start = volume * (1.0 if mode is OperatingMode.BATCH
+                      else current("reactor.batch_init_fraction"))
+    if path == "fed_batch.F_L0_specific":
+        return f"{value * start:.3g} L/h at the initial volume"
+    if path in ("perfusion.D_baseline", "chemostat.D"):
+        return f"{value * 24:.3g} culture volumes per day"
+    return None
+
+
+def _gas_fields(reactor: str, controller: GasController) -> list:
+    """Gas inputs for a controller.
+
+    A setting the controller does not vary is one held value, not a range.
+    """
+    if reactor == FLASK:
+        return [f for f in GAS_FIELDS if f.path != "reactor.DO_setpoint"]
+    used = cascade_order(controller)
+    fields = []
+    for field in GAS_FIELDS:
+        section, name = field.path.split(".")
+        actuator, _, end = name.rpartition("_")
+        headspace = reactor == BAG and actuator == "Fg"
+        if actuator in ("N", "Fg", "y_O2", "angle") and (actuator not in used or headspace):
+            if end == "max":
+                continue
+            label = field.label.replace("Minimum ", "").capitalize()
+            label = label.replace(" o2 ", " O2 ")
+            if not headspace:
+                label += " (held)"
+            field = field._replace(label=label, linked=(f"{section}.{actuator}_max",))
+        elif field.path == "reactor.DO_setpoint" and not used:
+            field = field._replace(label="Starting dissolved oxygen (not controlled)")
+        fields.append(field)
+    return fields
+
+
+# The bounds the optimization form offers, as (path, lowest, highest).
+MEDIUM_FIELDS = [(f.path, float(f.low), float(f.high)) for f in MEDIUM[:3]]
+FEED_FIELDS = [(f.path, float(f.low), float(f.high)) for f in FEED if f.path in (
+    "fed_batch.C_Glc_feed", "fed_batch.C_Gln_feed", "fed_batch.F_L0_specific")]
+PERFUSION_FIELDS = [(f.path, float(f.low), float(f.high)) for f in PERFUSION if f.path in (
+    "perfusion.D_baseline", "perfusion.C_Glc_feed")]
+
+LABELS = {f.path: f.label for group in (
+    GROWTH_FIELDS, INHIBITION_FIELDS, BODY_FIELDS, VESSEL_FIELDS, TRANSFER_FIELDS,
+    GAS_FIELDS, MEDIUM, SCHEDULE_FIELDS, FEED, CHEMOSTAT_FIELDS, PERFUSION) for f in group}
+
+FRACTIONS = [f"cell_properties.{name}_fraction"
+             for name in ("protein", "lipid", "carbohydrate", "nucleic_acid")]
+
+PREFIX = "set:"
+CUSTOM = "Custom"
+
+REACTOR_TAB = "Reactor & operation"
+GAS_TAB = "Gas and pH"
+
+
+def _value(params: SimulationParameters, path: str) -> Optional[float]:
+    section, name = path.split(".")
+    parameter = getattr(getattr(params, section, None), name, None)
+    if parameter is None or parameter.value is None:
+        return None
+    return float(parameter.value)
+
+
+def _step(low: float, high: float) -> float:
+    return 10.0 ** math.floor(math.log10((high - low) / 200))
+
+
+def base_preset(presets: list) -> str:
+    """The cell preset the values start from, also when they are custom."""
+    return st.session_state.setdefault("cell_base", presets[0])
+
+
+def _generation(name: str) -> int:
+    # Part of the input keys: a new generation gives fresh inputs at preset values.
+    return st.session_state.get(f"generation:{name}", 0)
+
+
+def _renew(name: str) -> None:
+    st.session_state[f"generation:{name}"] = _generation(name) + 1
+
+
+def _choose_preset() -> None:
+    choice = st.session_state.cell_preset
+    if choice != CUSTOM:
+        st.session_state.cell_base = choice
+        _renew("cells")
+
+
+def _mark_custom() -> None:
+    st.session_state.cell_preset = CUSTOM
+
+
+def _input(field: Field, default: float, unit: str, scope: str,
+           on_change: Optional[Callable] = None) -> float:
+    label = field.label if unit in ("", "-") else f"{field.label} ({unit})"
+    low = float(min(field.low, default))
+    high = float(max(field.high, default))
+    key = f"{PREFIX}{_generation('all')}:{scope}:{field.path}"
+    if field.slider:
+        return st.slider(label, low, high, default, _step(low, high),
+                         format="%.4g", key=key, on_change=on_change)
+    step = default / 20 if default else (high - low) / 100
+    return st.number_input(label, low, high, default, step, format="%.4g", key=key,
+                           on_change=on_change)
+
+
+def _reset() -> None:
+    _renew("all")
+    st.session_state.cell_preset = st.session_state.cell_base
+
+
+def open_tabs(has_feed: bool, has_perfusion: bool) -> dict:
+    """Create the tabs that the process needs, by name."""
+    names = ["Cells", REACTOR_TAB, GAS_TAB, "Medium"]
+    if has_feed:
+        names.append("Feed")
+    if has_perfusion:
+        names.append("Perfusion")
+    return dict(zip(names, st.tabs(names)))
+
+
+def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
+           controller: GasController, feed: Optional[FeedStrategy],
+           perfusion: Optional[PerfusionStrategy], presets: list,
+           tabs: dict, summary) -> tuple[dict, list]:
+    """Render the inputs that apply to the chosen process.
+
+    ``tabs`` comes from :func:`open_tabs`, and ``summary`` is the container
+    for the list of changes. Returns the changed values by parameter path, and one table row per
+    changed input.
+    """
+    reactor = defaults.reactor.reactor_type
+    changes: dict = {}
+    rows: list = []
+
+    def current(path: str) -> float:
+        return changes.get(path, _value(defaults, path))
+
+    def applies(field: Field) -> bool:
+        path = field.path
+        if reactor not in field.reactors or _value(defaults, path) is None:
+            return False
+        if path in FEED_STRATEGY_ONLY and feed not in FEED_STRATEGY_ONLY[path]:
+            return False
+        if (path in PERFUSION_STRATEGY_ONLY
+                and perfusion not in PERFUSION_STRATEGY_ONLY[path]):
+            return False
+        if path in MODE_ONLY and mode not in MODE_ONLY[path]:
+            return False
+        # A batch always starts full.
+        return not (mode is OperatingMode.BATCH and path == "reactor.batch_init_fraction")
+
+    def group(title: str, fields: list, scope: str,
+              on_change: Optional[Callable] = None) -> None:
+        shown = [f for f in fields if applies(f)]
+        if not shown:
+            return
+        st.markdown(f"**{title}**")
+        columns = st.columns(2)
+        for index, field in enumerate(shown):
+            default = _value(defaults, field.path)
+            unit = defaults[field.path].unit or ""
+            with columns[index % 2]:
+                value = _input(field, default, unit, scope, on_change)
+                if not math.isclose(value, default, rel_tol=1e-9, abs_tol=1e-15):
+                    for path in (field.path, *field.linked):
+                        changes[path] = value
+                    rows.append({"Parameter": field.label, "Preset": f"{default:.4g}",
+                                 "Now": f"{value:.4g}", "Unit": unit})
+                hint = _hint(field.path, value, current, reactor, mode)
+                if hint:
+                    st.caption(hint)
+
+    with tabs["Cells"]:
+        st.session_state.setdefault("cell_preset", cell_set)
+        st.columns(3)[0].selectbox(
+            "Cell preset", [*presets, CUSTOM], key="cell_preset",
+            on_change=_choose_preset)
+        start = ("Custom values, starting from"
+                 if st.session_state.cell_preset == CUSTOM else "Starting values come from")
+        st.caption(f"{start} the {cell_set} preset. Its reaction stoichiometry is "
+                   "used as it is.")
+        scope = f"{cell_set}:{_generation('cells')}"
+        group("Growth", GROWTH_FIELDS, scope, _mark_custom)
+        group("Inhibition", INHIBITION_FIELDS, scope, _mark_custom)
+        group("Size and composition", BODY_FIELDS, scope, _mark_custom)
+        total = sum(changes.get(path, _value(defaults, path)) for path in FRACTIONS)
+        if abs(total - 1) > 0.005:
+            st.warning("Protein, lipid, carbohydrate, and nucleic acid fractions "
+                       f"add up to {total:.3g}, not 1.")
+    with tabs[REACTOR_TAB]:
+        group("Vessel", VESSEL_FIELDS, reactor)
+    with tabs[GAS_TAB]:
+        group("Gas transfer", TRANSFER_FIELDS, reactor)
+        if reactor == FLASK:
+            st.caption("Nothing is controlled in a shake flask.")
+        group("Gas supply and control", _gas_fields(reactor, controller), reactor)
+    with tabs["Medium"]:
+        group("Starting medium", MEDIUM, reactor)
+        group("Schedule", SCHEDULE_FIELDS, reactor)
+    if "Feed" in tabs:
+        with tabs["Feed"]:
+            group("Feed", FEED, reactor)
+            if mode is OperatingMode.CHEMOSTAT:
+                group("Chemostat", CHEMOSTAT_FIELDS, reactor)
+    if "Perfusion" in tabs:
+        with tabs["Perfusion"]:
+            # The highest rate also caps feeding; it is offered once.
+            group("Perfusion",
+                  [f for f in PERFUSION
+                   if feed is None or f.path != "reactor.F_L_max_specific"], reactor)
+
+    with summary:
+        left, right = st.columns([4, 1])
+        noun = "parameter" if len(rows) == 1 else "parameters"
+        left.markdown(f"**{len(rows)} {noun} changed from the preset**")
+        right.button("Reset all", on_click=_reset, disabled=not rows)
+        if rows:
+            st.dataframe(rows, width="stretch", hide_index=True)
+    return changes, rows
