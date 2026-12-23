@@ -26,7 +26,8 @@ def widget(widgets, label):
 def open_form(mode, cell_set="GFI"):
     app = AppTest.from_file(str(APP), default_timeout=60).run()
     widget(app.selectbox, "Operating mode").set_value(mode).run()
-    widget(app.selectbox, "Cell preset").set_value(cell_set).run()
+    widget(app.selectbox, "Growth preset").set_value(cell_set.split()[0]).run()
+    widget(app.selectbox, "Stoichiometry preset").set_value(cell_set).run()
     return app
 
 
@@ -119,6 +120,86 @@ def test_changes_are_counted_and_reset():
     assert widget(app.slider, "Maximum doubling time").value == preset
 
 
+def assert_boxes_match(app):
+    boxes = {w.label: w for w in app.number_input}
+    assert app.slider
+    for slider in app.slider:
+        if isinstance(slider.value, tuple):
+            held = tuple(boxes[f"{slider.label}, {end}"].value for end in ("lowest", "highest"))
+        else:
+            held = boxes[slider.label].value
+        assert held == slider.value, slider.label
+
+
+@pytest.mark.parametrize("reactor", ["Stirred tank", "Bubble column", "Airlift",
+                                     "Rocking bag", "Shake flask"])
+def test_every_slider_has_a_box_with_the_same_value(reactor):
+    app = open_form(OperatingMode.FEDBATCH)
+    widget(app.selectbox, "Reactor").set_value(reactor).run()
+    for mode in widget(app.selectbox, "Operating mode").options:
+        select = widget(app.selectbox, "Operating mode")
+        select.select_index(select.options.index(mode)).run()
+        assert not app.exception
+        assert_boxes_match(app)
+
+
+def test_slider_and_box_follow_each_other():
+    app = open_form(OperatingMode.FEDBATCH)
+    name = "Maximum doubling time"
+    preset = widget(app.slider, name).value
+
+    # A typed value need not lie on a step of the slider.
+    widget(app.number_input, name).set_value(36.123).run()
+    assert widget(app.slider, name).value == 36.123
+    assert widget(app.selectbox, "Growth preset").value == "Custom"
+    widget(app.slider, name).set_value(40.0).run()
+    assert widget(app.number_input, name).value == 40.0
+
+    # An emptied box goes back to the slider's value.
+    widget(app.number_input, name).set_value(None).run()
+    assert widget(app.number_input, name).value == widget(app.slider, name).value == 40.0
+
+    widget(app.button, "Run simulation").click().run()
+    simulation = app.session_state["run_result"][1].simulation_object
+    assert float(simulation.parameters["cell_properties.td"]) == 40.0
+    widget(app.number_input, "Search rounds").set_value(7).run()
+    assert widget(app.slider, "Search rounds").value == 7
+
+    widget(app.button, "Reset all").click().run()
+    assert widget(app.slider, name).value == widget(app.number_input, name).value == preset
+    assert not app.exception
+    assert_boxes_match(app)
+
+
+def test_range_slider_has_a_box_for_each_end():
+    app = open_form(OperatingMode.FEDBATCH)
+    widget(app.selectbox, "Reactor").set_value("Shake flask").run()
+    name = "Wanted equilibrium pH of the medium"
+    widget(app.number_input, f"{name}, highest").set_value(7.9).run()
+    assert widget(app.slider, name).value == (7.0, 7.9)
+    # An end typed past the other one takes the other along.
+    widget(app.number_input, f"{name}, lowest").set_value(7.95).run()
+    assert widget(app.slider, name).value == (7.95, 7.95)
+    widget(app.slider, name).set_value((6.8, 7.4)).run()
+    assert_boxes_match(app)
+
+
+def test_batch_limit_starts_afresh_when_the_number_of_batches_changes():
+    script = """
+import streamlit as st
+from views._ui import number_slider
+n = st.session_state.get("n", 5)
+number_slider("Max batches", 1, n, n, 1, key="max_batches")
+"""
+    sys.path.insert(0, str(APP.parent))
+    app = AppTest.from_string(script).run()
+    app.number_input[0].set_value(4).run()
+    assert app.slider[0].value == 4
+    app.session_state["n"] = 3
+    app.run()
+    assert not app.exception and app.slider[0].value == app.number_input[0].value == 3
+
+
 def labels(app):
     return {w.label.split(" (")[0] for w in [*app.slider, *app.number_input]}
 
@@ -178,8 +259,8 @@ def test_choices_sit_in_their_tabs():
     assert not schedule & {w.label.split(" (")[0] for w in tabs["Medium"].slider}
     for name, strategy in (("Fed-batch", "Feed"), ("Perfusion", "Perfusion")):
         assert [w.label for w in tabs[name].selectbox] == [f"{strategy} strategy"]
-        assert {"**Operation**", "**Medium formulation**"} <= {
-            m.value for m in tabs[name].markdown}
+        assert {"Operation", "Medium formulation"} <= {
+            h.value for h in tabs[name].subheader}
     assert list(tabs).index("Growth and Inhibition") + 1 == list(tabs).index(
         "Cell Composition and stoichiometry")
     composition = tabs["Cell Composition and stoichiometry"]
@@ -414,7 +495,8 @@ def test_every_input_has_hover_text():
 
     # The two choices have their text in CHOICES, like the other selectors.
     assert set(HELP) == {p for p in LABELS
-                         if p not in ("stoichiometry.anabolism", "stoichiometry.catabolism")}
+                         if p not in ("stoichiometry.anabolism", "stoichiometry.catabolism",
+                                      "cell_properties.viscosity_limit_source")}
     for mode in (OperatingMode.FEDBATCH, OperatingMode.CONTINUOUS_PERFUSION):
         app = open_form(mode)
         assert all(w.help for w in [*app.slider, *app.number_input, *app.selectbox]
@@ -425,13 +507,13 @@ def test_cell_preset_sets_the_values_and_turns_custom_on_edit():
     app = open_form(OperatingMode.FEDBATCH)
 
     def preset():
-        return widget(app.selectbox, "Cell preset")
+        return widget(app.selectbox, "Growth preset")
 
     def doubling():
         return widget(app.slider, "Maximum doubling time")
 
     gfi = doubling().value
-    preset().set_value("Humbird (wild type)").run()
+    preset().set_value("Humbird").run()
     humbird = doubling().value
     assert humbird != gfi
 
@@ -441,9 +523,9 @@ def test_cell_preset_sets_the_values_and_turns_custom_on_edit():
     parameters = app.session_state["run_result"][1].simulation_object.parameters
     assert float(parameters["cell_properties.td"]) == 36.0
 
-    preset().set_value("Humbird (wild type)").run()
+    preset().set_value("Humbird").run()
     assert doubling().value == humbird
-    assert preset().value == "Humbird (wild type)"
+    assert preset().value == "Humbird"
 
     doubling().set_value(36.0).run()
     preset().set_value("GFI").run()
@@ -554,14 +636,48 @@ def test_only_the_inputs_of_the_chosen_options_are_shown():
     assert not app.exception and not app.error
 
 
-@pytest.mark.parametrize("cell_set", ["GFI", "Humbird (wild type)"])
+@pytest.mark.parametrize("cell_set", ["GFI", "Humbird (wild type)", "Humbird (enhanced)"])
 def test_full_reaction_is_anabolic_plus_catabolic_and_balanced(cell_set):
     sys.path.insert(0, str(APP.parent))
     from views.composition_tab import full_reaction
     from views.run import load_defaults
 
-    params = load_defaults(cell_set, None, "FEDBATCH")
+    params = load_defaults(cell_set.split()[0], cell_set, None, "FEDBATCH")
     anabolic, n, catabolic, full = full_reaction(params)
     for species, value in full.items():
         assert value == pytest.approx(anabolic[species] + n * catabolic[species]), species
     assert anabolic["DCM"] == 1 and catabolic["DCM"] == 0 and n > 0
+
+
+def test_the_two_presets_are_independent():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def value(kind, label):
+        return widget(getattr(app, kind), label).value
+
+    doubling, mass = value("slider", "Maximum doubling time"), value("number_input", "Wet cell mass")
+    widget(app.selectbox, "Stoichiometry preset").set_value("Humbird (enhanced)").run()
+    assert value("slider", "Maximum doubling time") == doubling
+    assert value("number_input", "Wet cell mass") != mass
+    assert any("combining" in i.value for i in app.info)
+
+    widget(app.number_input, "Wet cell mass").set_value(2000.0).run()
+    assert value("selectbox", "Stoichiometry preset") == "Custom"
+    assert value("selectbox", "Growth preset") == "GFI"
+    widget(app.button, "Run simulation").click().run()
+    assert not app.exception and not app.error
+
+
+def test_highest_concentration_can_follow_the_cell_diameter():
+    app = open_form(OperatingMode.FEDBATCH, "Humbird (wild type)")
+    widget(app.selectbox, "Duration").set_value("One batch").run()
+    assert any("would fill" in w.value for w in app.warning)
+    widget(app.selectbox, "Highest concentration from").set_value("diameter").run()
+    assert not any("would fill" in w.value for w in app.warning)
+    assert "Highest cell concentration (viscosity)" not in {
+        w.label.rsplit(" (", 1)[0] for w in app.number_input}
+    widget(app.button, "Run simulation").click().run()
+    result = app.session_state["run_result"][1].simulation_object
+    cell = result.parameters.cell_properties
+    assert float(cell.Xv_limit) == pytest.approx(0.25 / cell.cell_volume_L)
+    assert 0 < result.data.summary_stats["peak_cell_volume_fraction"] <= 0.2501

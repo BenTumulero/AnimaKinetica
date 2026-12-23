@@ -23,6 +23,18 @@ def _phi(name: str) -> str:
 
 
 HELP = {
+    "excess_kinetics.Y_Glc": "Cells grown per mmol glucose when glucose is scarce, counting all its uses. What biomass synthesis does not take goes to energy, half of it to lactate. A higher yield leaves less for energy, so relatively more glutamine is burned when both are in excess.",
+    "excess_kinetics.m_Glc": "Glucose a cell burns for upkeep, added to the catabolic glucose uptake. It also raises the highest lactate formation.",
+    "excess_kinetics.C_Glc_limit": "Glucose concentration below which there is no excess uptake and no excess lactate from glucose.",
+    "excess_kinetics.C_Gln_limit": "Glutamine concentration below which there is no excess uptake. Without it, no glutamine is burned.",
+    "excess_kinetics.delta_q_Glc_Glc_max": "Most excess glucose a cell takes up when glucose is plentiful. It also sets how high the lactate formation can rise.",
+    "excess_kinetics.K_Glc_Glc": "Glucose above the threshold at which half of the excess glucose uptake is reached. The excess lactate follows the same value.",
+    "excess_kinetics.delta_q_Gln_Glc_max": "Most that plentiful glutamine adds to the glucose uptake; negative values reduce it. Lactate does not follow it, so a higher value lowers the lactate yield.",
+    "excess_kinetics.K_Gln_Glc": "Glutamine above the threshold at which half of its effect on glucose uptake is reached.",
+    "excess_kinetics.delta_q_Gln_Gln_max": "Most excess glutamine a cell takes up when glutamine is plentiful. It is burned, so it raises ammonia formation.",
+    "excess_kinetics.K_Gln_Gln": "Glutamine above the threshold at which half of the excess glutamine uptake is reached.",
+    "excess_kinetics.delta_q_Glc_Gln_max": "Most that plentiful glucose changes the glutamine uptake; negative values reduce it. The literature sets give 0.",
+    "excess_kinetics.K_Glc_Gln": "Glucose above the threshold at which half of its effect on glutamine uptake is reached. It has no effect while the change itself is 0.",
     # Cells: growth
     "stoichiometry.Y_Lac_Glc": 'Lactate made per glucose in energy metabolism only. Higher values give less energy per glucose, so more glucose and lactate but less oxygen use.',
     "stoichiometry.Y_Gln_Glc": 'Glutamine burned per glucose in energy metabolism only. Higher values use more glutamine and oxygen and release more ammonia.',
@@ -52,8 +64,9 @@ HELP = {
     "kinetics.phi_power_decay_Osm": _phi("osmolality"),
     "kinetics.Osm_baseline_inhibition": "Osmolality the cells are adapted to. Growth is best here, and every osmolality model measures the distance from it, in either direction.",
     # Cells: size and composition
-    "cell_properties.cell_diameter": UNUSED,
-    "cell_properties.cell_density": UNUSED,
+    "cell_properties.max_cell_volume_fraction": "Largest share of the culture volume that cells may fill before the run stops. 0.25 matches the GFI preset's supplied limit.",
+    "cell_properties.cell_diameter": 'Diameter of one cell. Sets how much of the culture volume the cells fill, and the highest cell concentration when that is derived from size. Not used for cell mass, which size predicts poorly.',
+    "cell_properties.cell_density": 'Density of a cell. Only used to show the mass that size and density imply, as a check against the wet cell mass. It changes no result.',
     "cell_properties.wet_cell_mass": "Wet mass of one cell, in pg. Heavier cells need more substrate and oxygen each, so the final cell number falls, while biomass in kg can rise. It also converts cells/L to g/L.",
     "cell_properties.dry_mass_fraction": "Dry share of the wet cell mass. A higher value means more dry matter to build per cell, so more substrate use per cell and fewer cells, but more dry biomass per cell.",
     "cell_properties.protein_fraction": "Share of protein in dry mass. More protein means more amino-acid and less glucose use per cell when synthesis is from composition. Also sets the 'Protein use' indicator. Acts on the reactions only when biomass synthesis is set to 'From composition'; the four shares are divided by their sum.",
@@ -152,9 +165,13 @@ HELP = {
 }
 
 CHOICES = {
+    "excess_set": "Measured data for the excess model of overflow metabolism. The optimised set is an invented cell line with less lactate and ammonia. The values are in mmol per cell of those cultures.",
+    "excess_at": "Only for the reactions and curves on this page. It does not change the simulation.",
     "anabolism": "Supplied uses the preset's growth reaction. From composition derives it, the biomass formula and its molar mass from the four fractions.",
-    "catabolism": "Supplied uses the preset's energy reaction. The other options balance it from two yields, given directly or inferred from measured biomass yields.",
-    "cell": "Sets the starting values of the cell parameters and the reaction stoichiometry of the cell line.",
+    "catabolism": "Supplied uses the preset's energy reaction. Fixed and measured yields balance it from two yields, given directly or inferred from biomass yields. Excess kinetics models overflow metabolism: it changes the two yields with the glucose and glutamine concentrations during a run.",
+    "growth_preset": 'Sets the starting doubling time, cell size and density, and the lowest and highest cell concentration.',
+    "stoich_preset": 'Sets the starting composition, biomass formula, cell mass and the anabolic and catabolic reactions.',
+    "viscosity_limit_source": 'Supplied uses the value in cells/L. Cell diameter divides the highest cell volume fraction by the volume of one cell, so larger cells stop at a lower concentration.',
     "reactor": "Changes the gas transfer correlation, the allowed controls and the starting vessel values.",
     "mode": "Decides the phases of the process: whether medium is fed, exchanged or removed.",
     "duration": "One batch shows a single run. The full culture age repeats batches and projects totals to a year.",

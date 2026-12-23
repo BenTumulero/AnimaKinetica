@@ -12,6 +12,7 @@ from animakinetica import CellCultureSimulation
 from animakinetica.analysis.optimization import OptimizationManager
 
 from sources import DashboardModel, PickleSource
+from views._ui import number_slider
 from views.run import _quiet
 from views.setup import FEED_FIELDS, MEDIUM_FIELDS, PERFUSION_FIELDS
 
@@ -37,6 +38,7 @@ def _baseline(source: CellCultureSimulation) -> CellCultureSimulation:
         simulation = _quiet(
             CellCultureSimulation,
             parameters=source.parameters,
+            kinetics=source.kinetics,
             gas_controller=source.gas_controller,
             operating_mode=source.operating_mode,
             feed_strategy=source.feed_strategy,
@@ -120,7 +122,9 @@ def render(model: DashboardModel) -> None:
                                        min(high, value * 2), format="%.4g",
                                        key=f"{key}:{path}:high")
             bounds[path] = (lower, upper)
-        rounds = st.slider("Search rounds (more is slower and more thorough)", 1, 20, 4)
+        rounds = number_slider(
+            "Search rounds (more is slower and more thorough)", 1, 20, 4, 1,
+            key=f"{key}:rounds")
         inverted = [labels[path] for path, (low, high) in bounds.items() if low >= high]
         if inverted:
             st.error("The lowest value must be below the highest: " + ", ".join(inverted))

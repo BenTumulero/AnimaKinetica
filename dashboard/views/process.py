@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from views._ui import cell_masses, render_figure
+from views._ui import cell_masses, number_slider, render_figure
 from sources.base import DashboardModel
 
 # Cultivation-summary columns drawn as bars in the batch comparison.
@@ -24,12 +24,8 @@ def max_batches_selector(model: DashboardModel, key: str = "max_batches") -> int
     n = max(model.n_batches, 1)
     if n <= 1:
         return n
-    return st.slider(
-        "Max batches",
-        min_value=1,
-        max_value=n,
-        value=n,
-        step=1,
+    return number_slider(
+        "Max batches", 1, n, n, 1,
         key=key,
         help="Number of leading batches included in cumulative and "
              "concatenated profile figures.",

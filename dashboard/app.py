@@ -167,10 +167,12 @@ def main() -> None:
         with tabs["Setup"]:
             choice, setup_tabs = pg_run.select_setup()
             defaults = pg_run.load_defaults(
-                choice.cell_set, choice.reactor, choice.mode.name)
+                choice.growth_set, choice.stoich_set, choice.reactor,
+                choice.mode.name, choice.excess_set)
             changes, models, rows = pg_setup.render(
-                defaults, choice.mode, choice.cell_set, choice.gas_controller,
-                choice.feed, choice.perfusion, list(pg_run.CELL_SETS),
+                defaults, choice.mode, (choice.growth_set, choice.stoich_set),
+                choice.gas_controller, choice.feed, choice.perfusion,
+                (list(pg_run.GROWTH_PRESETS), list(pg_run.STOICH_PRESETS)),
                 str(choice.reactor), setup_tabs)
         parameters, problem = pg_run.build_parameters(choice, changes)
         with st.sidebar:

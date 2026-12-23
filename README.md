@@ -224,6 +224,16 @@ The implementation applies a deadband, optional proportional correction, flow bo
 
 The toxicity step strategy only moves to higher steps during a phase. This ratchet behavior avoids rapid threshold switching near a toxicity limit.
 
+### Cell size
+
+Cell diameter is used for volume, never for mass: size predicts dry mass poorly and changes with growth rate (Frohlich, Harsini and Swartz, 2025), so `wet_cell_mass` and `dry_mass_fraction` are separate inputs.
+
+- With `cell_properties.viscosity_limit_source` set to `"diameter"`, the run stops at `max_cell_volume_fraction / (π d³ / 6)` cells per litre instead of `X_viscosity_limit`. The default is `"supplied"`. The value in use is `cell_properties.Xv_limit`.
+- `summary_stats["peak_cell_volume_fraction"]` reports the highest cell concentration times the volume of one cell. It changes no result.
+- `cell_density` is only used in the dashboard, to compare the mass implied by size with the wet cell mass.
+
+The supplied Humbird limit (350×10⁹ cells/L) with its 20 µm diameter corresponds to cells filling 147% of the volume, which is not possible. From the diameter, at 0.25, the limit is 60×10⁹ cells/L.
+
 ### Gas transfer and pH control
 
 The oxygen controller calculates the oxygen-transfer rate needed for the dissolved-oxygen setpoint and raises one actuator after another until it is met. Actuators that are not in the cascade stay at their minimum. If demand exceeds the maximum, dissolved oxygen is allowed to fall.
@@ -387,9 +397,11 @@ The method follows Humbird (2021), with data sources as named in the composition
 
 ### Excess kinetics
 
-`Kinetics.EXCESS` uses empirical glucose and glutamine excess-rate terms to derive apparent catabolic glucose, glutamine, and lactate fluxes. These terms are feasibility-clamped and passed to the stoichiometric model, which reconstructs a full atom-balanced rate set including oxygen, carbon dioxide, amino acids, ammonia, metabolic water, and heat.
+`Kinetics.EXCESS` models overflow metabolism: when glucose or glutamine is plentiful, cells take up more than growth needs and burn the excess incompletely, to lactate and ammonia. It uses empirical glucose and glutamine excess-rate terms to derive apparent catabolic glucose, glutamine, and lactate fluxes. Lactate has no data of its own. Under glucose limitation it is 0.5 mol per mol of the glucose burned for growth (an assumption), at glucose saturation 2 mol per mol of the glucose-driven catabolic uptake at the maximum growth rate, and in between it follows the saturation curve of the excess glucose uptake. The full derivation is in the `ExcessKineticModel` docstring and on the dashboard. These terms are feasibility-clamped and passed to the stoichiometric model, which reconstructs a full atom-balanced rate set including oxygen, carbon dioxide, amino acids, ammonia, metabolic water, and heat.
 
-Excess kinetics requires an `excess_kinetics` parameter section and an anabolic reaction. The simulation automatically forces `StoichiometryMode.EXCESS_COUPLED`; a separate catabolic-reaction file is not required for this mode.
+Excess kinetics requires an `excess_kinetics` parameter section and an anabolic reaction. The simulation automatically forces `StoichiometryMode.EXCESS_COUPLED`; a separate catabolic-reaction file is not required for this mode. The two apparent yields set only the composition of the catabolic reaction. How much catabolism goes with the cells still follows from the maintenance power, with the enthalpy of the current reaction; a `delta_Hf` in a loaded catabolic file is not used.
+
+In the dashboard, choose *Excess kinetics* under *Energy metabolism* on the *Cell Composition and stoichiometry* tab.
 
 ```python
 params = SimulationParameters.load_parameters([

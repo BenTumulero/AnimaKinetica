@@ -17,6 +17,7 @@ from animakinetica import (
 from animakinetica.models.gas_controllers import cascade_order
 
 from views import balance, composition_tab, curves
+from views._ui import number_slider, section
 from views.help import CHOICES, HELP
 
 STIRRED, FLASK, BAG, COLUMN, AIRLIFT = (
@@ -160,6 +161,8 @@ BODY_FIELDS = [
     Field("cell_properties.Xv_min", "Lowest viable cell concentration", 1e7, 1e10, False),
     Field("cell_properties.X_viscosity_limit", "Highest cell concentration (viscosity)",
           1e10, 1e12, False),
+    Field("cell_properties.max_cell_volume_fraction", "Highest cell volume fraction",
+          0.05, 0.7),
 ]
 VESSEL_FIELDS = [
     Field("reactor.V_reactor", "Reactor volume", 0.05, 100000, False),
@@ -354,7 +357,14 @@ def _hint(path: str, value: float, current, reactor: str,
     if path in CELL_CONCENTRATIONS:
         wet = value * current("cell_properties.wet_cell_mass")
         dry = wet * current("cell_properties.dry_mass_fraction")
-        return f"{wet:.3g} g/L WCM, {dry:.3g} g/L DCM"
+        filled = value * cell_volume_L(current("cell_properties.cell_diameter"))
+        return (f"{wet:.3g} g/L WCM, {dry:.3g} g/L DCM; cells fill "
+                f"{100 * filled:.3g}% of the volume")
+    if path == "cell_properties.cell_density":
+        implied = value * cell_volume_L(current("cell_properties.cell_diameter")) * 1e15
+        wet = current("cell_properties.wet_cell_mass") / 1e-12
+        return (f"Size and density imply {implied:,.4g} pg per cell; the wet cell mass "
+                f"used is {wet:,.4g} pg")
     if path.startswith("initial_conditions.C_") and path.split("_")[-2] in MOLAR_MASS:
         return f"{value * MOLAR_MASS[path.split('_')[-2]] / 1000:.3g} g/L"
     if path == "reactor.N_max" and reactor == STIRRED:
@@ -412,6 +422,8 @@ LABELS = {f.path: f.label for group in (
     GAS_FIELDS, MEDIUM, SCHEDULE_FIELDS, FEED_MEDIUM, FEED_OPERATION, PERFUSION_MEDIUM,
     PERFUSION_OPERATION) for f in group}
 LABELS.update(composition_tab.LABELS)
+LABELS["cell_properties.viscosity_limit_source"] = "Highest concentration from"
+LIMIT_SOURCES = {"supplied": "Supplied value", "diameter": "Cell diameter"}
 
 FRACTIONS = [f"cell_properties.{name}_fraction"
              for name in ("protein", "lipid", "carbohydrate", "nucleic_acid")]
@@ -463,9 +475,12 @@ def _step(low: float, high: float) -> float:
     return 10.0 ** math.floor(math.log10((high - low) / 200))
 
 
-def base_preset(presets: list) -> str:
-    """The cell preset the values start from, also when they are custom."""
-    return st.session_state.setdefault("cell_base", presets[0])
+def base_preset(kind: str, presets: list) -> str:
+    """The preset the values of one kind start from, also when they are custom.
+
+    ``kind`` is "growth" or "stoich".
+    """
+    return st.session_state.setdefault(f"{kind}_base", presets[0])
 
 
 def _generation(name: str) -> int:
@@ -477,15 +492,37 @@ def _renew(name: str) -> None:
     st.session_state[f"generation:{name}"] = _generation(name) + 1
 
 
-def _choose_preset() -> None:
-    choice = st.session_state.cell_preset
+def _choose_preset(kind: str) -> None:
+    choice = st.session_state[f"{kind}_preset"]
     if choice != CUSTOM:
-        st.session_state.cell_base = choice
-        _renew("cells")
+        st.session_state[f"{kind}_base"] = choice
+        _renew(kind)
 
 
-def _mark_custom() -> None:
-    st.session_state.cell_preset = CUSTOM
+def _mark_growth() -> None:
+    st.session_state.growth_preset = CUSTOM
+
+
+def _mark_stoich() -> None:
+    st.session_state.stoich_preset = CUSTOM
+
+
+def _preset_selector(kind: str, label: str, base: str, presets: list) -> str:
+    """Selector for one preset. Returns the scope of the keys of its inputs."""
+    key = f"{kind}_preset"
+    st.session_state.setdefault(key, base)
+    st.columns(3)[0].selectbox(
+        label, [*presets, CUSTOM], key=key, on_change=_choose_preset, args=(kind,),
+        help=CHOICES[key])
+    start = ("Custom values, starting from"
+             if st.session_state[key] == CUSTOM else "Starting values come from")
+    st.caption(f"{start} the {base} preset.")
+    return f"{base}:{_generation(kind)}"
+
+
+def cell_volume_L(diameter: float) -> float:
+    """Volume of a cell of ``diameter`` µm, in L."""
+    return math.pi / 6 * diameter ** 3 * 1e-15
 
 
 def _input(field: Field, default: float, unit: str, scale: float, scope: str,
@@ -497,9 +534,9 @@ def _input(field: Field, default: float, unit: str, scale: float, scope: str,
     high = max(field.high / scale, default)
     key = f"{PREFIX}{_generation('all')}:{scope}:{field.path}"
     if field.slider:
-        return st.slider(label, low, high, default, _step(low, high),
-                         format="%.4g", key=key, on_change=on_change,
-                        help=HELP.get(field.path))
+        return number_slider(label, low, high, default, _step(low, high),
+                             format="%.4g", key=key, on_change=on_change,
+                             help=HELP.get(field.path))
     step = default / 20 if default else (high - low) / 100
     return st.number_input(label, low, high, default, step, format="%.4g", key=key,
                            on_change=on_change, help=HELP.get(field.path))
@@ -507,7 +544,8 @@ def _input(field: Field, default: float, unit: str, scale: float, scope: str,
 
 def _reset() -> None:
     _renew("all")
-    st.session_state.cell_preset = st.session_state.cell_base
+    for kind in ("growth", "stoich"):
+        st.session_state[f"{kind}_preset"] = st.session_state[f"{kind}_base"]
 
 
 def open_tabs(has_feed: bool, has_perfusion: bool) -> dict:
@@ -520,13 +558,14 @@ def open_tabs(has_feed: bool, has_perfusion: bool) -> dict:
     return dict(zip(names, st.tabs(names)))
 
 
-def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
+def render(defaults: SimulationParameters, mode: OperatingMode, bases: tuple,
            controller: GasController, feed: Optional[FeedStrategy],
-           perfusion: Optional[PerfusionStrategy], presets: list,
+           perfusion: Optional[PerfusionStrategy], presets: tuple,
            reactor_set: str, tabs: dict) -> tuple[dict, dict, list]:
     """Render the inputs that apply to the chosen process.
 
-    ``reactor_set`` names the reactor preset, so that another preset gives fresh
+    ``bases`` names the growth and stoichiometry presets the values start from,
+    and ``presets`` lists the choices of each. ``reactor_set`` names the reactor preset, so that another preset gives fresh
     inputs. ``tabs`` comes from :func:`open_tabs`. The list of changes is drawn
     where this is called, below those tabs. Returns the changed values by parameter path, the
     chosen inhibition models as keyword arguments for the simulation, and one
@@ -538,6 +577,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
     rows: list = []
     hints: list = []  # filled last, because they use values from other groups
     plots: list = []  # filled last too: the curves need all the inputs
+    limits: list = []  # and the highest cell concentration, under the cell size
     balances: list = []  # and so does the shake flask CO2 and carbonate balance
     wanted = balance.DEFAULT_WANTED  # equilibrium pH range, chosen beside the CO2 input
 
@@ -564,7 +604,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         if not shown:
             return
         if title:
-            st.markdown(f"**{title}**")
+            section(title)
         columns = st.columns(width) if width > 1 else [st.container()]
         for index, field in enumerate(shown):
             default = _value(defaults, field.path)
@@ -582,7 +622,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                     hints.append((st.empty(), field.path, value * scale))
                 if reactor == FLASK and field.path == "reactor.y_CO2_min":
                     nonlocal wanted
-                    wanted = st.slider(
+                    wanted = number_slider(
                         "Wanted equilibrium pH of the medium", 6.0, 8.0,
                         balance.DEFAULT_WANTED, 0.05, format="%.2f",
                         key=f"{PREFIX}{_generation('all')}:{scope}:wanted_pH",
@@ -593,7 +633,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
 
     def inhibition(scope: str) -> None:
         """Render the inhibition models and the inputs each one needs."""
-        st.markdown("**Inhibition**")
+        section("Inhibition")
         st.caption("Each inhibitor gives a growth factor between 1 (no inhibition) "
                    "and 0 (growth stopped).")
 
@@ -602,7 +642,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
             argument = f"inhibition_model_{suffix}"
             chosen = st.selectbox(
                 f"{title} inhibition model", names, index=names.index(preset),
-                format_func=shown, on_change=_mark_custom, help=help_text,
+                format_func=shown, on_change=_mark_growth, help=help_text,
                 key=f"{PREFIX}{_generation('all')}:{scope}:{argument}")
             if chosen != preset:
                 models[argument] = chosen
@@ -614,6 +654,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
             settings, curve = st.columns(2)
             plots.append((curve.empty(), curves.inhibition_curve, suffix))
             with settings:
+                st.markdown(f"##### {title}")
                 chosen = select(suffix, title, list(INHIBITION_MODELS), preset,
                                 lambda name: INHIBITION_MODELS[name][0],
                                 CHOICES["inhibition_model"])
@@ -633,11 +674,12 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                         st.caption(f"The {title.lower()} IC100 below is not used by this "
                                    "model. It still stops the run when it is reached, and "
                                    "the toxicity-based perfusion strategies scale with it.")
-                group(None, inputs, scope, _mark_custom, width=1)
+                group(None, inputs, scope, _mark_growth, width=1)
         for suffix, (title, model, equation, paths) in ON_OFF_INHIBITION.items():
             settings, curve = st.columns(2)
             plots.append((curve.empty(), curves.inhibition_curve, suffix))
             with settings:
+                st.markdown(f"##### {title}")
                 chosen = select(suffix, title, [model, "none"], model, ON_OFF_NAMES.get,
                                 CHOICES["inhibition_switch"])
                 if chosen == "none":
@@ -648,33 +690,49 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                            + (r" and $C_{thr}$ the inhibition threshold." if suffix == "O2"
                               else "."))
                 group(None, [_INHIBITION_INPUTS[path] for path in paths], scope,
-                      _mark_custom, width=1)
+                      _mark_growth, width=1)
+
+    def size_and_limits(scope: str) -> None:
+        """Cell size, and the lowest and highest cell concentration."""
+        section("Cell size and limits")
+        st.caption("Size is used for the volume the cells take up, never for their "
+                   "mass, which it predicts poorly.")
+        path = "cell_properties.viscosity_limit_source"
+        preset = defaults.cell_properties.viscosity_limit_source.value
+        source = st.columns(2)[0].selectbox(
+            LABELS[path], list(LIMIT_SOURCES), index=list(LIMIT_SOURCES).index(preset),
+            format_func=LIMIT_SOURCES.get, on_change=_mark_growth,
+            help=CHOICES["viscosity_limit_source"],
+            key=f"{PREFIX}{_generation('all')}:{scope}:{path}")
+        if source != preset:
+            changes[path] = source
+            rows.append({"Parameter": LABELS[path], "Preset": LIMIT_SOURCES[preset],
+                         "Now": LIMIT_SOURCES[source], "Unit": "-"})
+        unused = ("cell_properties.max_cell_volume_fraction" if source == "supplied"
+                  else "cell_properties.X_viscosity_limit")
+        fields = [f for f in BODY_FIELDS
+                  if f.path not in FRACTIONS + CELL_MASS and f.path != unused]
+        group(None, fields, scope, _mark_growth)
+        limits.append((st.empty(), source))
 
     with tabs[CELLS_TAB]:
-        st.session_state.setdefault("cell_preset", cell_set)
-        st.columns(3)[0].selectbox(
-            "Cell preset", [*presets, CUSTOM], key="cell_preset",
-            on_change=_choose_preset, help=CHOICES["cell"])
-        start = ("Custom values, starting from"
-                 if st.session_state.cell_preset == CUSTOM else "Starting values come from")
-        st.caption(f"{start} the {cell_set} preset. Its reaction stoichiometry is "
-                   f"used unless you choose otherwise on the {COMPOSITION_TAB} tab.")
-        scope = f"{cell_set}:{_generation('cells')}"
-        st.markdown("**Growth**")
+        growth_set, stoich_set = bases
+        scope = _preset_selector("growth", "Growth preset", growth_set, presets[0])
+        section("Growth")
         # Filled at the end, when the inhibition models are known.
         overview = st.container()
         lag = "kinetics.t_lag"
         group(None, [f for f in GROWTH_FIELDS
                      if f.path not in curves.NUTRIENTS and f.path != lag],
-              scope, _mark_custom)
+              scope, _mark_growth)
         settings, curve = st.columns(2)
         plots.append((curve.empty(), curves.lag_curve, lag))
         with settings:
             group(None, [f for f in GROWTH_FIELDS if f.path == lag], scope,
-                  _mark_custom, width=1)
+                  _mark_growth, width=1)
             st.caption("The curve is the growth rate with no nutrient limitation or "
                        "inhibition: $\\mu_{max} - \\lambda(t)$.")
-        st.markdown("**Nutrient limitation**")
+        section("Nutrient limitation")
         st.caption("Each nutrient gives a Monod factor between 0 and 1. $C$ is its "
                    "concentration and $K$ the concentration that halves growth. The "
                    "amino-acid factor $f_{AA}$ has a fixed $K$ of $10^{-6}$ mmol/L, "
@@ -684,22 +742,25 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                 settings, curve = st.columns(2)
                 plots.append((curve.empty(), curves.nutrient_curve, field.path))
                 with settings:
+                    st.markdown(f"##### {curves.NUTRIENTS[field.path][0]}")
                     st.latex(NUTRIENT_EQUATIONS[field.path])
-                    group(None, [field], scope, _mark_custom, width=1)
+                    group(None, [field], scope, _mark_growth, width=1)
         inhibition(scope)
+        size_and_limits(scope)
     with tabs[COMPOSITION_TAB]:
-        st.caption(f"The cell preset on the {CELLS_TAB} tab sets the starting values "
-                   "and the supplied reaction coefficients.")
+        stoich_scope = _preset_selector(
+            "stoich", "Stoichiometry preset", stoich_set, presets[1])
+        if stoich_set.split()[0] != growth_set:
+            st.info(f"You are combining the {stoich_set} stoichiometry with the "
+                    f"{growth_set} growth preset ({CELLS_TAB} tab).")
 
         def cell_inputs(paths: list) -> Callable[[], None]:
             fields = [f for f in BODY_FIELDS if f.path in paths]
-            return lambda: group(None, fields, scope, _mark_custom)
+            return lambda: group(None, fields, stoich_scope, _mark_stoich)
 
         fill_reactions = composition_tab.render(
-            f"{PREFIX}{_generation('all')}:{scope}", defaults, changes, rows,
-            _mark_custom, cell_inputs(FRACTIONS), cell_inputs(CELL_MASS),
-            cell_inputs([f.path for f in BODY_FIELDS
-                         if f.path not in FRACTIONS + CELL_MASS]))
+            f"{PREFIX}{_generation('all')}:{stoich_scope}", defaults, changes, rows,
+            models, _mark_stoich, cell_inputs(FRACTIONS), cell_inputs(CELL_MASS))
     with tabs[REACTOR_TAB]:
         # No title: these continue the Process section that the run page started.
         group(None, SCHEDULE_FIELDS, reactor_set)
@@ -724,6 +785,20 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
             group("Medium formulation", PERFUSION_MEDIUM, reactor_set)
 
     fill_reactions()
+    for slot, source in limits:
+        fraction = current("cell_properties.max_cell_volume_fraction")
+        volume = cell_volume_L(current("cell_properties.cell_diameter"))
+        if source == "diameter":
+            slot.caption(f"Highest cell concentration: {fraction / volume / 1e9:.4g} "
+                         "10⁹ cells/L.")
+        else:
+            filled = current("cell_properties.X_viscosity_limit") * volume
+            if filled > fraction * 1.01:
+                slot.warning(
+                    f"At the highest cell concentration the cells would fill "
+                    f"{100 * filled:.3g}% of the culture volume, above "
+                    f"{100 * fraction:.3g}%. Choose 'Cell diameter' to limit it "
+                    f"to {fraction / volume / 1e9:.3g}×10⁹ cells/L.")
     for slot, path, value in hints:
         slot.caption(_hint(path, value, current, reactor, mode))
     if balances:

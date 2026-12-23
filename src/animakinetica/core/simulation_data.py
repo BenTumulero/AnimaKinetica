@@ -318,6 +318,10 @@ _EXPLICIT_METRIC_SPECS.update({
         'label': 'Batch Time Range', 'unit': 'h',
         'description': 'Difference between the longest and shortest logical-batch cultivation durations in the simulated window.',
     },
+    'peak_cell_volume_fraction': {
+        'label': 'Peak Cell Volume Fraction', 'unit': '-',
+        'description': 'Highest viable-cell concentration reached times the volume of one cell of the given diameter. Information only.',
+    },
     'last_batch_final_volume_L': {
         'label': 'Last Batch Final Volume', 'unit': 'L',
         'description': 'Final reactor working volume of the last simulated logical batch.',
@@ -1218,6 +1222,11 @@ class BatchDataAccumulator:
             phases=list(self._phases) or None,
             **self._arrays,
         )
+
+    @property
+    def peak_Xv(self) -> float:
+        """Highest viable-cell concentration of the added phases [cells/L]."""
+        return 0.0 if self._y is None else float(np.max(self._y[0]))
 
     def to_batch_totals(self) -> dict[str, float | str]:
         """Return batch-level totals for run-level aggregation.

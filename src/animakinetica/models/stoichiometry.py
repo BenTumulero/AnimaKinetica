@@ -481,10 +481,10 @@ class StoichiometricModel:
         metabolic_power = self._metabolic_power  # J h-1 Cmol-1 (cached at init)
 
         cat = self.params.catabolic_reaction
-        options = getattr(self.params, "stoichiometry", None)
-        derived_but_unused = (self.mode == StoichiometryMode.EXCESS_COUPLED and options is not None
-                              and options.catabolism.value != "supplied")
-        if cat is not None and cat.delta_Hf is not None and not derived_but_unused:
+        # In EXCESS_COUPLED mode the reaction changes with the concentrations, so a
+        # stored enthalpy of one fixed reaction does not belong to it.
+        excess = self.mode == StoichiometryMode.EXCESS_COUPLED
+        if cat is not None and cat.delta_Hf is not None and not excess:
             # Explicit-coefficient mode: use the value stored in the YAML
             delta_Hf_catabolic = cat.delta_Hf.value  # kJ/mol
         else:

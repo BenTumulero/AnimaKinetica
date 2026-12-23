@@ -68,7 +68,9 @@ def _limit_if_near(value: Optional[float], data: np.ndarray, factor: float = 1.5
 
 def _add_cell_density(fig: go.Figure, index: int, cols: int, source, batch) -> None:
     density = np.asarray(batch.y_points[0], dtype=float) / 1e9
-    limit = get_parameter_float(source, "cell_properties.X_viscosity_limit")
+    limit = get_parameter_float(source, "cell_properties.Xv_limit")
+    if limit is None:  # results saved before the limit could follow the diameter
+        limit = get_parameter_float(source, "cell_properties.X_viscosity_limit")
     limit = _limit_if_near(None if limit is None else limit / 1e9, density)
     add_panel(fig, index, cols, batch.t_points,
               [("Viable cells", density, COLORS["cells"])],

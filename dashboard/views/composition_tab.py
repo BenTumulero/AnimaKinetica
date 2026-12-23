@@ -20,14 +20,17 @@ import streamlit as st
 from animakinetica import SimulationParameters
 from animakinetica.core.parameters import ParameterValidationError
 from animakinetica.models import composition
-from animakinetica.models.stoichiometry import StoichiometricModel
+from animakinetica.models.kinetics import Kinetics
+from animakinetica.models.stoichiometry import StoichiometricModel, StoichiometryMode
 
+from views import excess
 from views.help import CHOICES, HELP
 
 ANABOLISM = {"supplied": "Supplied coefficients", "composition": "From composition"}
 CATABOLISM = {"supplied": "Supplied coefficients",
               "fixed_yields": "Fixed lactate and glutamine yields",
-              "measured_yields": "From measured biomass yields"}
+              "measured_yields": "From measured biomass yields",
+              "excess": "Excess kinetics (follows the concentrations)"}
 
 FRACTION_NAMES = {"protein": "Protein", "lipid": "Lipid",
                   "carbohydrate": "Carbohydrate", "nucleic_acid": "Nucleic acid"}
@@ -44,6 +47,7 @@ CATABOLISM_INPUTS = {
         "stoichiometry.Y_X_Gln": ("Measured biomass yield on glutamine", "g/g", 50.0),
         "stoichiometry.td_measured": ("Doubling time assumed for the yields", "h", 500.0),
     },
+    "excess": {},  # its own inputs, in views.excess
 }
 
 LABELS = {
@@ -51,6 +55,7 @@ LABELS = {
     "stoichiometry.catabolism": "Energy metabolism",
     **{path: spec[0] for inputs in CATABOLISM_INPUTS.values()
        for path, spec in inputs.items()},
+    **excess.EXCESS_LABELS,
 }
 
 # Explanation in the order of the four steps: (is it an equation, text).
@@ -78,8 +83,10 @@ HOW = [
             r"is $r$ and for glutamine $g r$, per C-mol biomass. That catabolism must "
             r"deliver $P$ at the growth rate of the measurement, which fixes $L$:"),
     (True, r"\Delta H_{cat}(L, g) = -\frac{P}{\mu\, r}, \qquad \mu = \frac{\ln 2}{t_d}"),
+    *excess.HOW,
     (False, r"**4. Full reaction**, per C-mol biomass, at the maximum growth rate "
-            r"$\mu_{max}$. The simulation uses these yields throughout a run."),
+            r"$\mu_{max}$. The simulation uses these yields throughout a run, except with "
+            r"excess kinetics, where it recomputes them at every time step."),
     (True, r"\mathrm{full} = \mathrm{anabolic} + n \cdot \mathrm{catabolic}, \qquad "
            r"n = \frac{P}{\mu_{max}\,(-\Delta H_{cat})}"),
     (False, "**Sources.** Humbird (2021), *Scale-up economics for cultured meat*, "
@@ -97,7 +104,8 @@ HOW = [
 
 # Options and inputs that only change the catabolic side.
 _CATABOLIC_PATHS = {"stoichiometry.catabolism",
-                    *(path for inputs in CATABOLISM_INPUTS.values() for path in inputs)}
+                    *(path for inputs in CATABOLISM_INPUTS.values() for path in inputs),
+                    *excess.EXCESS_LABELS}
 
 _AMINO_ACIDS = [aa for aa in composition.PROTEIN_AMINO_ACIDS if aa not in ("Gln", "Glu")]
 
@@ -108,13 +116,14 @@ _SPECIES_NAMES = {"Glc": "Glc", "Gln": "Gln", "AA": "AA", "O2": "O_2", "DCM": "c
 
 
 def render(prefix: str, defaults: SimulationParameters, changes: dict, rows: list,
-           on_change: Callable, fraction_inputs: Callable, mass_inputs: Callable,
-           other_inputs: Callable) -> Callable[[], None]:
+           models: dict, on_change: Callable, fraction_inputs: Callable,
+           mass_inputs: Callable) -> Callable[[], None]:
     """Lay out the four steps and their inputs.
 
-    ``fraction_inputs``, ``mass_inputs`` and ``other_inputs`` draw the cell
-    inputs where they are called. ``prefix`` starts the widget keys; changed
-    values are added to ``changes`` and ``rows``. Call the returned function once
+    ``fraction_inputs`` and ``mass_inputs`` draw the cell inputs where they are
+    called. ``prefix`` starts the widget keys; changed
+    values are added to ``changes`` and ``rows``. Choosing excess kinetics adds
+    ``kinetics`` to ``models``, the keyword arguments of the simulation. Call the returned function once
     all inputs of the page are read: it fills in the reactions.
     """
     def select(path: str, names: dict, help_text: str) -> str:
@@ -151,8 +160,23 @@ def render(prefix: str, defaults: SimulationParameters, changes: dict, rows: lis
     power_box = st.container()
 
     st.subheader("3. Energy metabolism (catabolic reaction)", divider="gray")
-    option = select("stoichiometry.catabolism", CATABOLISM, CHOICES["catabolism"])
-    if option == "supplied":
+    path = "stoichiometry.catabolism"
+    given = defaults.stoichiometry.catabolism.value
+    option = st.selectbox(
+        LABELS[path], list(CATABOLISM), index=list(CATABOLISM).index(given),
+        format_func=CATABOLISM.get, help=CHOICES["catabolism"], on_change=on_change,
+        key=f"{prefix}:{path}")
+    if option != given:
+        rows.append({"Parameter": LABELS[path], "Preset": CATABOLISM[given],
+                     "Now": CATABOLISM[option], "Unit": "-"})
+        # Excess kinetics is a choice of kinetic model, not a parameter value.
+        if option != "excess":
+            changes[path] = option
+    at = None
+    if option == "excess":
+        models["kinetics"] = Kinetics.EXCESS
+        at = _excess_inputs(prefix, defaults, changes, rows, on_change)
+    elif option == "supplied":
         st.caption("The preset's coefficients are used, so no inputs are needed.")
     elif option == "measured_yields":
         st.caption("Also uses the anabolic reaction of step 1 and the maintenance "
@@ -177,13 +201,56 @@ def render(prefix: str, defaults: SimulationParameters, changes: dict, rows: lis
     with st.expander("How this is calculated"):
         for is_equation, text in HOW:
             st.latex(text) if is_equation else st.markdown(text)
-    with st.expander("Other cell properties (not part of the reaction)"):
-        other_inputs()
 
     def fill() -> None:
-        _fill(defaults, changes, anabolic_box, power_box, catabolic_box, full_box)
+        _fill(defaults, changes, at, anabolic_box, power_box, catabolic_box, full_box)
 
     return fill
+
+
+def _excess_inputs(prefix: str, defaults: SimulationParameters, changes: dict,
+                   rows: list, on_change: Callable) -> tuple[float, float]:
+    """Inputs of the excess model. Returns the glucose and glutamine
+    concentrations at which the page shows the reactions [mmol/L]."""
+    st.caption("A way to model overflow metabolism: when glucose or glutamine is "
+               "plentiful, cells take up more than growth needs and burn the excess "
+               "incompletely, to lactate and ammonia. The lactate and glutamine yields "
+               "therefore follow the glucose and glutamine concentrations, and the "
+               "reaction changes during a run.")
+    st.columns(2)[0].selectbox(
+        "Excess kinetics data", list(excess.EXCESS_SETS), key="excess_set",
+        help=CHOICES["excess_set"])
+    name = st.session_state.excess_set
+    for group, inputs in excess.EXCESS_GROUPS.items():
+        st.markdown(f"**{group}**")
+        columns = st.columns(2)
+        for index, (path, (label, unit, scale, highest)) in enumerate(inputs.items()):
+            preset = float(getattr(defaults.excess_kinetics, path.split(".")[1]).value) / scale
+            lowest = -highest if path in excess.SIGNED else 0.0
+            if path in excess.POSITIVE:
+                lowest = 1e-3
+            value = columns[index % 2].number_input(
+                f"{label} ({unit})", min(lowest, preset), max(highest, preset), preset,
+                format="%.4g", help=HELP[path], on_change=on_change,
+                key=f"{prefix}:{name}:{path}")
+            if not math.isclose(value, preset, rel_tol=1e-9, abs_tol=1e-15):
+                changes[path] = value * scale
+                rows.append({"Parameter": excess.EXCESS_LABELS[path],
+                             "Preset": f"{preset:.4g}", "Now": f"{value:.4g}",
+                             "Unit": unit})
+    st.markdown("**Show the reactions at**")
+    st.caption("For this page only; a run follows its own concentrations. They start "
+               "at the starting medium.")
+    columns = st.columns(2)
+    shown = []
+    for column, label, species in zip(columns, ("Glucose", "Glutamine"), ("Glc", "Gln")):
+        path = f"initial_conditions.C_{species}_init"
+        start = float(changes.get(path, getattr(
+            defaults.initial_conditions, f"C_{species}_init").value))
+        shown.append(column.number_input(
+            f"{label} concentration (mmol/L)", 0.0, max(500.0, start), start,
+            format="%.4g", help=CHOICES["excess_at"], key=f"{prefix}:at:{species}:{start}"))
+    return tuple(shown)
 
 
 def _current(defaults: SimulationParameters, changes: dict, name: str) -> float:
@@ -301,14 +368,16 @@ def _anabolic(params: SimulationParameters) -> dict:
             if not name.startswith("delta")}
 
 
-def full_reaction(params: SimulationParameters) -> tuple[dict, float, dict, dict]:
+def full_reaction(params: SimulationParameters, model: Optional[StoichiometricModel] = None
+                  ) -> tuple[dict, float, dict, dict]:
     """The reaction per C-mol of cells at the maximum growth rate.
 
     Returns the anabolic coefficients, ``n`` (mol glucose catabolised per C-mol),
     the catabolic coefficients per glucose and the full reaction, which is
-    ``anabolic + n * catabolic``.
+    ``anabolic + n * catabolic``. ``model`` carries another catabolic reaction
+    than that of the parameters, as excess kinetics gives.
     """
-    model = StoichiometricModel(params)
+    model = model or StoichiometricModel(params)
     mu = float(params.cell_properties.mu_max)
     full = model._get_reaction_coefficients(mu)
     return (_lumped(model.anabolic_dict), model.cat_extent / mu,
@@ -332,7 +401,7 @@ def _equation(values: dict, biomass: str = "") -> str:
 _AA_NOTE = "AA stands for the 18 amino acids other than glutamine and glutamate."
 
 
-def _fill(defaults: SimulationParameters, changes: dict, anabolic_box, power_box,
+def _fill(defaults: SimulationParameters, changes: dict, at, anabolic_box, power_box,
           catabolic_box, full_box) -> None:
     """Fill the reactions of the four steps into their places."""
     # Steps 1 and 2 do not depend on the catabolic choice, so they are shown
@@ -369,24 +438,33 @@ def _fill(defaults: SimulationParameters, changes: dict, anabolic_box, power_box
     try:
         current = defaults.create_modified_parameter_object(changes)
         current.validate()
-        anabolic_part, n, catabolic, full = full_reaction(current)
+        if at is None:
+            model = StoichiometricModel(current)
+        else:
+            reaction = excess.ExcessReaction(current)
+            model = reaction.set_concentrations(*at)
+        anabolic_part, n, catabolic, full = full_reaction(current, model)
     except (ParameterValidationError, ValueError, ZeroDivisionError) as error:
         catabolic_box.error(f"No catabolic reaction for these values: {error}")
         full_box.caption("Needs a reaction in step 3.")
         return
-    enthalpy = _enthalpy(current)
+    enthalpy = _enthalpy(current, model)
 
     with catabolic_box:
         if current.stoichiometry.catabolism.value == "measured_yields":
             _show_inference(current, catabolic)
+        if at is not None:
+            _show_excess(current, reaction, at, catabolic)
         st.markdown("Catabolic reaction, per mol of glucose")
         st.latex(_equation(catabolic))
         st.caption(f"Reaction enthalpy {enthalpy:.4g} kJ per mol glucose.")
 
     mu = float(current.cell_properties.mu_max)
     with full_box:
+        where = ("" if at is None else
+                 f", at {at[0]:.3g} mmol/L glucose and {at[1]:.3g} mmol/L glutamine")
         st.markdown("Catabolism that goes with one C-mol of cells, at the maximum growth "
-                    "rate (set by the doubling time on the Growth and Inhibition tab)")
+                    f"rate (set by the doubling time on the Growth and Inhibition tab){where}")
         st.latex(rf"n = \frac{{P}}{{\mu_{{max}}\,(-\Delta H_{{cat}})}} = "
                  rf"\frac{{{power / 1000:.3g}}}{{{mu:.3g} \cdot {-enthalpy:.4g}}} = "
                  rf"{n:.3g}\ \mathrm{{mol\ Glc\ per\ C\text{{-}}mol}}")
@@ -399,11 +477,58 @@ def _fill(defaults: SimulationParameters, changes: dict, anabolic_box, power_box
               "Full": f"{full[s]:.4g}"} for s in _SPECIES_NAMES],
             width="stretch", hide_index=True)
         st.caption("Negative is used, positive is made. " + _AA_NOTE)
-        before, now = _yields(defaults), _yields(current)
+        before = _yields(defaults, StoichiometricModel(defaults))
+        now = _yields(current, model)
         st.markdown("Yields that follow, compared with the preset")
         st.dataframe(
             [{"Yield": name, "Preset": f"{before[name]:.4g}", "Now": f"{now[name]:.4g}"}
              for name in now], width="stretch", hide_index=True)
+
+
+def _show_excess(params: SimulationParameters, reaction: "excess.ExcessReaction",
+                 at: tuple, catabolic: dict) -> None:
+    """The rates behind the two yields, and the yields, against the concentrations."""
+    C_Glc, C_Gln = at
+    st.markdown("**Where the yields come from**")
+    varied = st.radio("Rates against", ["Glucose", "Glutamine"], horizontal=True,
+                      key="excess_rates_against")
+    held, value = ("glutamine", C_Gln) if varied == "Glucose" else ("glucose", C_Glc)
+    st.plotly_chart(excess.rate_figure(reaction, C_Glc, C_Gln, varied),
+                    width="stretch", key="excess:rates")
+    st.caption(
+        f"At {value:.3g} mmol/L {held} and the maximum growth rate. Below the "
+        f"threshold (shaded) {varied.lower()} causes no excess uptake. A dashed line shows the highest change "
+        "an excess part approaches; a red dotted line and dot mark where it reaches half "
+        "of that, at the threshold plus its saturation constant. L is lactate made "
+        "divided by glucose burned; the closer lactate comes to the dotted line, the "
+        "closer L is to 2. g is glutamine burned divided by glucose burned. These rates only "
+        "set L and g; a run's actual uptake follows from the full reaction and the "
+        "growth rate.")
+    st.markdown("**The resulting yields**")
+    for column, figure, key in zip(st.columns(2),
+                                   excess.yield_surfaces(reaction, C_Glc, C_Gln),
+                                   ("lactate", "glutamine")):
+        column.plotly_chart(figure, width="stretch", key=f"excess:surface:{key}")
+    st.caption(f"At the maximum growth rate. The red mark is at {C_Glc:.3g} mmol/L "
+               f"glucose and {C_Gln:.3g} mmol/L glutamine. Drag to turn the view; the "
+               "contour lines underneath show the same yield seen from above.")
+    with st.expander("How the two yields are derived, with the numbers"):
+        excess.show_derivation(reaction, C_Glc, C_Gln)
+    reaction.yields(C_Glc, C_Gln)  # leaves the model's last evaluation at these
+    terms = reaction.kinetics.get_cat_yield_terms()
+    st.caption(f"Lactate per glucose L = {catabolic['Lac']:.3g}, glutamine per glucose "
+               f"g = {-catabolic['Gln']:.3g}.")
+    if terms["Y_Lac_Glc_cat"] > terms["Y_Lac_Glc_cat_actual"]:
+        st.info(f"The fitted lactate yield of {terms['Y_Lac_Glc_cat']:.3g} would need "
+                "oxygen to be produced, so it is capped here.")
+    per_cell = (1000.0 / float(params.cell_properties.cells_per_mol))  # mmol/cell per mol/C-mol
+    anabolic_share = -float(params.anabolic_reaction.Glc) * per_cell
+    total = 1.0 / float(params.excess_kinetics.Y_Glc)
+    if total < anabolic_share:
+        st.warning(
+            f"{1e-9 / total:.3g}×10⁹ cells per mmol glucose means less glucose than "
+            "biomass synthesis needs, so no glucose is left for energy when it is scarce. "
+            f"The most for this biomass is {1e-9 / anabolic_share:.3g}×10⁹.")
 
 
 def _show_inference(params: SimulationParameters, catabolic: dict) -> None:
@@ -425,17 +550,16 @@ def _show_inference(params: SimulationParameters, catabolic: dict) -> None:
         "mol lactate per glucose.")
 
 
-def _enthalpy(params: SimulationParameters) -> float:
-    model = StoichiometricModel(params)
-    given = params.catabolic_reaction.delta_Hf
+def _enthalpy(params: SimulationParameters, model: StoichiometricModel) -> float:
+    excess_coupled = model.mode == StoichiometryMode.EXCESS_COUPLED
+    given = None if excess_coupled else params.catabolic_reaction.delta_Hf
     if given is not None:
         return float(given)
     return model._calculate_dhf_from_stoich(model.catabolic_dict)
 
 
-def _yields(params: SimulationParameters) -> dict:
+def _yields(params: SimulationParameters, model: StoichiometricModel) -> dict:
     """Overall yields at the maximum growth rate."""
-    model = StoichiometricModel(params)
     overall = model._get_reaction_coefficients(float(params.cell_properties.mu_max))
     M_X = float(params.cell_properties.M_biomass)
     glc = -overall["Glc"]

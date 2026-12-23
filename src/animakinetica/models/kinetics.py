@@ -706,11 +706,29 @@ class StoichiometricKinetics(KineticModel):
 class ExcessKineticModel(KineticModel):
     """Use empirical excess fluxes with atom-balanced stoichiometric closure.
 
+    This is a way to model overflow metabolism: when glucose or glutamine is
+    plentiful, cells take up more than growth needs and burn the excess
+    incompletely, to lactate and ammonia.
+
     Glucose and glutamine excess terms define apparent catabolic uptake, while
     a fitted lactate profile defines apparent catabolic lactate formation.
     These values are converted to catabolic yields, feasibility-clamped, and
     passed to ``StoichiometricModel.calculate_yields``. The returned yield
     vector reconstructs all substrate, product, water, and heat rates.
+
+    The data give glucose and glutamine uptake only. Lactate formation has no
+    data of its own and is constructed as follows, per cell, with ``c`` the
+    glucose per new cell left for energy under limitation,
+    ``max(1/Y_Glc - a, 0)``, and ``a`` the glucose of biomass synthesis:
+
+    * under limitation ``0.5 c mu`` (an assumed 0.5 mol Lac per mol Glc);
+    * at glucose saturation ``2 (c mu_max + m_Glc + delta_q_Glc_Glc_max)``,
+      all of the glucose-driven catabolic uptake as lactate;
+    * in between ``0.5 c mu + (top - 0.5 c mu_max) * s``, where ``s`` is the
+      thresholded saturation curve of the extra glucose uptake from glucose.
+
+    The second term does not depend on ``mu``, so the lactate yield rises as
+    growth slows, up to the oxygen limit ``2 + 1.5 Y_Gln_Glc``.
 
     ``ExcessKineticModel`` requires ``params.excess_kinetics`` and a
     stoichiometric model configured for ``EXCESS_COUPLED`` operation.
@@ -1066,12 +1084,11 @@ class ExcessKineticModel(KineticModel):
         # The substrate-limited point comes from Y_Lac_Glc_lim, and the overflow
         # term follows the same glucose-excess shape used for glucose uptake.
         q_Lac_lim = self.Y_Lac_lim * mmol_per_cell_from_mol_per_mol_dcm * mu + self.m_Lac
+        # Thresholded as in delta_q_excess_general: the difference is clipped
+        # first, so a K below the threshold cannot make the denominator negative.
+        C_excess = np.maximum(C_Glc - self.C_Lac_limit, 0.0)
         q_Lac_exc = np.maximum(
-            self.delta_q_Lac_max
-            * (C_Glc - self.C_Lac_limit)
-            / (self.K_Glc_Lac + (C_Glc - self.C_Lac_limit) + 1e-9),
-            0,
-        )
+            self.delta_q_Lac_max * C_excess / (self.K_Glc_Lac + C_excess + 1e-9), 0)
         self.q_Lac_lim_current = q_Lac_lim
         self.q_Lac_exc_current = q_Lac_exc
 

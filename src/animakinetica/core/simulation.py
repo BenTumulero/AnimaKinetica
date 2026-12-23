@@ -89,6 +89,7 @@ _DERIVED_SUMMARY_KEYS: tuple = (
     'protein_conversion_efficiency_kg_kg',
     'feed_conversion_efficiency_kg_kg',
     'feed_conversion_efficiency_kg_kg_WCM',
+    'peak_cell_volume_fraction',
 )
 
 _TOTAL_DIAGNOSTIC_KEYS: tuple = (
@@ -1474,6 +1475,7 @@ class CellCultureSimulation:
             'batch_time_max_h': 0.0,
             'last_batch_final_volume_L': 0.0,
             'last_batch_final_volume_fraction': 0.0,
+            'peak_Xv': 0.0,
             'batch_final_volume_min_L': float('inf'),
             'batch_final_volume_max_L': 0.0,
             'batch_final_volume_min_fraction': float('inf'),
@@ -1532,6 +1534,7 @@ class CellCultureSimulation:
                 init_conds, phase_names, inoculum=inoculum_data, t_limit=t_limit
             )
             batch_totals = accumulator.to_batch_totals()
+            totals['peak_Xv'] = max(totals['peak_Xv'], accumulator.peak_Xv)
             for phase_name, phase_duration_h in accumulator.phase_durations_h.items():
                 totals['phase_active_runtime_h'][phase_name] = (
                     totals['phase_active_runtime_h'].get(phase_name, 0.0)
@@ -2052,6 +2055,8 @@ class CellCultureSimulation:
             'batch_final_volume_max_L':      batch_final_volume_max_L,
             'batch_final_volume_min_fraction': batch_final_volume_min_fraction,
             'batch_final_volume_max_fraction': batch_final_volume_max_fraction,
+            'peak_cell_volume_fraction': (
+                totals.get('peak_Xv', 0.0) * self.parameters.cell_properties.cell_volume_L),
         }
 
     @staticmethod

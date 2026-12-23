@@ -206,8 +206,8 @@ cell_minimum_event.direction = -1
 def viscosity_limit_event(t, y, params: SimulationParameters):
     """Stop when viable-cell density reaches the viscosity limit.
 
-    The event value is ``Xv - X_viscosity_limit`` and is detected on a rising
-    crossing. ``params.cell_properties.X_viscosity_limit`` is in cells/L. A
+    The event value is ``Xv - Xv_limit`` and is detected on a rising
+    crossing. ``params.cell_properties.Xv_limit`` is in cells/L. A
     reactor section must also be present because all simulations using this
     event require reactor parameters.
 
@@ -225,7 +225,7 @@ def viscosity_limit_event(t, y, params: SimulationParameters):
     if params.cell_properties is None:
         raise AttributeError("SimulationParameters object has no cell properties")
 
-    return y[0] - params.cell_properties.X_viscosity_limit  # y[0] is Xv
+    return y[0] - params.cell_properties.Xv_limit  # y[0] is Xv
 
 viscosity_limit_event.terminal = True
 viscosity_limit_event.direction = 1

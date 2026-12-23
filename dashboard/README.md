@@ -18,13 +18,17 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
   Gas and pH, and the strategies under Fed-batch and Perfusion. Choosing a reactor sets its values to
   the defaults for that type; a rocking bag also asks for the bag size, which
   selects the kLa correlation. Only the parameters
-  that act in that process are offered, with sliders for bounded values and
+  that act in that process are offered, with sliders for bounded values, each
+  with a number box beside it that holds the same value, and
   derived numbers such as volumes and % air saturation. In a shake flask, the incubator CO2
   and the total carbonate of the medium each carry a message with its equilibrium pH with the gas. It
   warns when that falls outside a range you choose (7.0 to 7.6 at first) and gives the CO2 and
   carbonate ranges that would put it inside (`views/balance.py`). A table lists what
-  differs from the preset. The cell preset is chosen in the Growth and Inhibition tab; it
-  changes to "Custom" when a cell value is edited. The same tab selects
+  differs from the preset. There are two independent
+  presets. The growth preset (Growth and Inhibition tab) sets the doubling time, cell size
+  and density, and the lowest and highest cell concentration. The stoichiometry preset
+  (composition tab) sets the composition, biomass formula, cell mass and both reactions.
+  Each changes to "Custom" when one of its values is edited. The growth tab selects
   the inhibition model for lactate, ammonia and osmolality, or "No
   inhibition", and can switch oxygen and CO2 inhibition off. Each
   Monod constant and inhibitor has a response curve beside it that follows the
@@ -33,6 +37,13 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
   leaves the equation: each selector shows
   the growth-factor equation and offers only the constants that model uses. The limits of the form are not validated ranges. The
   package rejects physically impossible values.
+- **Excess kinetics**: one of the choices under *Energy metabolism*, a way to model
+  overflow metabolism. It makes the
+  lactate and glutamine yields follow the glucose and glutamine concentrations
+  during a run, with a choice of measured data sets, and shows both yields and the
+  full reaction at chosen concentrations. A stacked chart splits the apparent
+  glucose, lactate and glutamine rates into their limited and excess parts, with
+  each half-saturation constant marked.
 - **Reactor view**: a collapsible panel above the tabs draws the modelled reactor
   with its flows, gas supply, and control order. For a new simulation it follows
   the Setup choices and marks changed values in red; for a saved result it shows
@@ -52,7 +63,7 @@ The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 
 | Tab | Sub-tab | Content |
 |---|---|---|
-| Setup | Growth and Inhibition | Cell preset, growth, nutrient limitation, inhibition |
+| Setup | Growth and Inhibition | Growth preset, growth, nutrient limitation, inhibition, cell size and limits |
 | Setup | Cell Composition and stoichiometry | The full reaction built in four steps: biomass synthesis (anabolic), cell mass and maintenance power, energy metabolism (catabolic), and the sum of the two. Only the inputs of the chosen options are shown |
 | | Reactor & operation | Reactor, operating mode, duration, schedule, vessel |
 | | Gas and pH | Gas control cascade, gas transfer model and values, gas supply, pH |

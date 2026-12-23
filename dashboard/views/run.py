@@ -28,6 +28,8 @@ from animakinetica.models.gas_controllers import (
 
 from sources import DashboardModel, PickleSource
 from views import setup
+from views._ui import section
+from views.excess import DEFAULT_SET, EXCESS_SETS
 from views.help import CHOICES
 from views.setup import LABELS
 
@@ -44,19 +46,25 @@ PERFUSION_MODES = {
     OperatingMode.CONTINUOUS_PERFUSION,
 }
 
-# Display label -> bundled cell and stoichiometry parameter sets.
-CELL_SETS = {
+# Display label -> cell file that sets the growth values (GROWTH_PATHS).
+GROWTH_PRESETS = {
+    "GFI": "cell_properties/cell_GFI",
+    "Humbird": "cell_properties/cell_Humbird",
+}
+# Display label -> files that set the reactions, the composition and the cell mass.
+_HUMBIRD = ["cell_properties/cell_Humbird", "stoichiometry/anab_Humbird_cell"]
+STOICH_PRESETS = {
     "GFI": [
         "cell_properties/cell_GFI",
         "stoichiometry/anab_GFI",
         "stoichiometry/cata_GFI",
     ],
-    "Humbird (wild type)": [
-        "cell_properties/cell_Humbird",
-        "stoichiometry/anab_Humbird_cell",
-        "stoichiometry/cata_Humbird_wildtype",
-    ],
+    "Humbird (wild type)": [*_HUMBIRD, "stoichiometry/cata_Humbird_wildtype"],
+    "Humbird (enhanced)": [*_HUMBIRD, "stoichiometry/cata_Humbird_enhanced"],
 }
+# Cell values that come from the growth preset.
+GROWTH_PATHS = tuple(f"cell_properties.{name}" for name in (
+    "td", "cell_diameter", "cell_density", "Xv_min", "X_viscosity_limit"))
 
 # Display label -> bundled reactor file; the stirred tank is in the base set.
 REACTORS = {
@@ -122,23 +130,26 @@ class Setup(NamedTuple):
 
     mode: OperatingMode
     reactor: Optional[str]  # bundled reactor file
-    cell_set: str
+    growth_set: str
+    stoich_set: str
     gas_controller: GasController
     gas_model: str
     feed: Optional[FeedStrategy]
     perfusion: Optional[PerfusionStrategy]
     horizon: str
+    excess_set: str = DEFAULT_SET  # used when the stoichiometry follows excess kinetics
 
 
 @st.cache_resource(show_spinner=False)
-def load_defaults(cell_set: str, reactor: Optional[str],
-                  mode_name: str) -> SimulationParameters:
-    """Load the bundled parameters for a cell set, reactor file, and operating mode.
+def load_defaults(growth_set: str, stoich_set: str, reactor: Optional[str],
+                  mode_name: str, excess_set: str = DEFAULT_SET) -> SimulationParameters:
+    """Load the bundled parameters for the two presets, reactor file, mode, and
+    excess kinetics data. The last has no effect on other kinetics.
 
     The object is shared between reruns: read it, never change it.
     """
     mode = OperatingMode[mode_name]
-    files = ["base_parameters", *CELL_SETS[cell_set]]
+    files = ["base_parameters", *STOICH_PRESETS[stoich_set], EXCESS_SETS[excess_set]]
     if reactor:
         files.append(reactor)
     if mode in FEED_MODES:
@@ -147,7 +158,13 @@ def load_defaults(cell_set: str, reactor: Optional[str],
         files.append("operating_modes/perfusion")
     if mode is OperatingMode.CHEMOSTAT:
         files.append("operating_modes/chemostat")
-    return _quiet(SimulationParameters.load_parameters, files)
+    parameters = _quiet(SimulationParameters.load_parameters, files)
+    growth = _quiet(SimulationParameters.load_parameters,
+                    ["base_parameters", GROWTH_PRESETS[growth_set]])
+    for path in GROWTH_PATHS:
+        parameters.set_parameter_value(path, growth.get_parameter_value(path))
+    parameters.recompute_derived_parameters()
+    return parameters
 
 
 def _words(member) -> str:
@@ -172,7 +189,7 @@ def select_setup() -> tuple[Setup, dict]:
 
     tabs = setup.open_tabs(mode in FEED_MODES, mode in PERFUSION_MODES)
     with tabs[setup.REACTOR_TAB]:
-        st.markdown("**Process**")
+        section("Process")
         first, second, third = st.columns(3)
     first.selectbox("Reactor", list(REACTORS), key="reactor", help=CHOICES["reactor"])
     second.selectbox(
@@ -184,13 +201,17 @@ def select_setup() -> tuple[Setup, dict]:
         reactor = BAG_SIZES[third.selectbox(
             "Bag size", list(BAG_SIZES),
             help=CHOICES["bag"])]
-    # The preset is chosen in the growth and inhibition tab.
-    cell_set = setup.base_preset(list(CELL_SETS))
+    # Each preset is chosen in the tab whose values it sets.
+    growth_set = setup.base_preset("growth", list(GROWTH_PRESETS))
+    stoich_set = setup.base_preset("stoich", list(STOICH_PRESETS))
 
-    defaults = load_defaults(cell_set, reactor, mode.name)
+    # Chosen on the stoichiometry tab, which is drawn later.
+    excess_set = state.setdefault("excess_set", DEFAULT_SET)
+
+    defaults = load_defaults(growth_set, stoich_set, reactor, mode.name, excess_set)
     reactor_type = defaults.reactor.reactor_type
     with tabs[setup.GAS_TAB]:
-        st.markdown("**Control and transfer model**")
+        section("Control and transfer model")
         control, transfer = st.columns(2)
     controllers = list(allowed_gas_controllers(reactor_type))
     gas_controller = control.selectbox(
@@ -221,15 +242,16 @@ def select_setup() -> tuple[Setup, dict]:
         perfusion = tabs["Perfusion"].columns(2)[0].selectbox(
             "Perfusion strategy", list(PerfusionStrategy), format_func=_words,
             help=CHOICES["perfusion"])
-    choice = Setup(mode, reactor, cell_set, gas_controller, gas_model, feed,
-                   perfusion, horizon)
+    choice = Setup(mode, reactor, growth_set, stoich_set, gas_controller, gas_model, feed,
+                   perfusion, horizon, excess_set)
     return choice, tabs
 
 
 def build_parameters(choice: Setup, changes: dict
                      ) -> tuple[Optional[SimulationParameters], Optional[str]]:
     """Return the parameters for these inputs, and the problem if they conflict."""
-    defaults = load_defaults(choice.cell_set, choice.reactor, choice.mode.name)
+    defaults = load_defaults(choice.growth_set, choice.stoich_set, choice.reactor,
+                             choice.mode.name, choice.excess_set)
     balance, phase = GAS_MODELS[choice.gas_model]
     modifications = dict(changes)
     if defaults.gas_transfer.gas_balance is not None:

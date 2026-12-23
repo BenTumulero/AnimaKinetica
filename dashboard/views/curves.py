@@ -37,8 +37,11 @@ def kinetic_model(defaults: SimulationParameters, changes: dict,
             # stoichiometry choice does not remove them.
             {p: v for p, v in changes.items() if not p.startswith("stoichiometry.")})
         stoichiometry = StoichiometricModel(parameters, mode=StoichiometryMode.CONSTANT)
+        # Growth is the same with excess kinetics, so only the inhibition
+        # choices matter here.
+        inhibition = {name: value for name, value in models.items() if name != "kinetics"}
         return create_kinetic_model(Kinetics.STOICHIOMETRIC, parameters,
-                                    stoichiometry, **models)
+                                    stoichiometry, **inhibition)
 
 
 def _preset(defaults: SimulationParameters, name: str) -> float:

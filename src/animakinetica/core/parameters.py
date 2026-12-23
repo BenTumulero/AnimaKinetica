@@ -179,10 +179,11 @@ class Parameter:
     
     # Add comparison operators
     def __eq__(self, other):
-        """Equality operator"""
-        if isinstance(other, Parameter):
-            return float(self.value) == float(other.value)
-        return float(self.value) == other
+        """Equality operator. Text values, such as model choices, compare as text."""
+        value = other.value if isinstance(other, Parameter) else other
+        if isinstance(self.value, str) or isinstance(value, str) or value is None:
+            return self.value == value
+        return float(self.value) == value
     
     def __ne__(self, other):
         """Not equal operator"""
@@ -567,6 +568,27 @@ class CellProperties:
     X_viscosity_limit: Parameter # in cells/L
     dry_cell_mass: Parameter = field(init=False) # in g / cell
     cells_per_mol: Parameter = field(init=False) # in cells/mol
+    # Where the highest cell concentration comes from: "supplied" (X_viscosity_limit)
+    # or "diameter" (max_cell_volume_fraction divided by the volume of one cell).
+    viscosity_limit_source: Parameter = field(default_factory=lambda: Parameter("Source of the Viscosity Limit", "supplied", "-"))
+    max_cell_volume_fraction: Parameter = field(default_factory=lambda: Parameter("Highest Cell Volume Fraction", 0.25, "-"))
+    Xv_limit: Parameter = field(init=False) # in cells/L; the limit the simulation uses
+
+    def __setstate__(self, state):
+        # Objects pickled before these fields existed used the supplied limit.
+        self.__dict__.update(state)
+        self.__dict__.setdefault("viscosity_limit_source", Parameter("Source of the Viscosity Limit", "supplied", "-"))
+        self.__dict__.setdefault("max_cell_volume_fraction", Parameter("Highest Cell Volume Fraction", 0.25, "-"))
+        self.__dict__.setdefault("Xv_limit", self.X_viscosity_limit)
+
+    @property
+    def cell_volume_L(self) -> float:
+        """Volume of one spherical cell of ``cell_diameter`` (µm), in L.
+
+        Size is used for volume only. It predicts dry mass poorly (Frohlich,
+        Harsini and Swartz, 2025), so the cell masses are separate inputs.
+        """
+        return np.pi / 6 * float(self.cell_diameter) ** 3 * 1e-15
     
     def __post_init__(self):
         # Calculate derived parameters
@@ -590,6 +612,16 @@ class CellProperties:
             value=value_cells_per_mol,
             unit="cells/mol"
         )
+
+        source = self.viscosity_limit_source.value
+        if source not in ("supplied", "diameter"):
+            raise ParameterValidationError(
+                f"cell_properties.viscosity_limit_source must be 'supplied' or 'diameter', got {source!r}")
+        limit = float(self.X_viscosity_limit)
+        # validate() reports a diameter or fraction of 0 or less.
+        if source == "diameter" and float(self.cell_diameter) > 0:
+            limit = float(self.max_cell_volume_fraction) / self.cell_volume_L
+        self.Xv_limit = Parameter(name="Highest Cell Concentration", value=limit, unit="cells/L")
 
 @dataclass
 class AnabolicReaction:
@@ -1201,6 +1233,8 @@ _POSITIVE_PARAMETERS = """
     cell_properties.td cell_properties.wet_cell_mass cell_properties.dry_mass_fraction
     cell_properties.M_biomass cell_properties.M_protein cell_properties.M_AAs_ex_glutamine
     cell_properties.X_viscosity_limit
+    cell_properties.cell_diameter cell_properties.cell_density
+    cell_properties.max_cell_volume_fraction
     acid_base_properties.acid_concentration acid_base_properties.base_concentration
     kinetics.K_Glc kinetics.K_Gln kinetics.K_O2 kinetics.IC50_O2 kinetics.IC50_CO2
     kinetics.IC100_CO2 kinetics.IC50_Lac kinetics.IC100_Lac kinetics.IC50_Amm
@@ -1239,7 +1273,7 @@ _NON_NEGATIVE_PARAMETERS = """
 _FRACTION_PARAMETERS = """
     cell_properties.dry_mass_fraction cell_properties.protein_fraction
     cell_properties.lipid_fraction cell_properties.carbohydrate_fraction
-    cell_properties.nucleic_acid_fraction
+    cell_properties.nucleic_acid_fraction cell_properties.max_cell_volume_fraction
     reactor.max_fill_fraction reactor.batch_init_fraction
     reactor.y_O2_min reactor.y_O2_max reactor.y_CO2_min reactor.y_CO2_max
     perfusion.eff_separator
