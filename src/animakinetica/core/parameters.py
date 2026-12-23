@@ -675,6 +675,49 @@ class CatabolicReaction:
     Y_Lac_Glc: Optional[Parameter] = None  # Apparent lactate yield on glucose [mol Lac / mol Glc]
     Y_Gln_Glc: Optional[Parameter] = None  # Apparent glutamine yield on glucose [mol Gln / mol Glc]
 
+ANABOLISM_CHOICES = ("supplied", "composition")
+CATABOLISM_CHOICES = ("supplied", "fixed_yields", "measured_yields")
+
+# Cell values that are replaced when anabolism is derived from composition.
+_DERIVED_CELL_FIELDS = ("M_biomass", "M_protein", "M_AAs_ex_glutamine",
+                        "biomass_C", "biomass_H", "biomass_O", "biomass_N")
+
+
+@dataclass
+class StoichiometryOptions:
+    """How the anabolic and catabolic reactions are obtained.
+
+    The two choices are independent. See
+    :mod:`animakinetica.models.composition` for the method and its sources.
+
+    Parameters
+    ----------
+    anabolism : Parameter
+        ``"supplied"`` uses ``anabolic_reaction`` as given. ``"composition"``
+        derives it, the biomass formula and the molar masses from the four
+        composition fractions in ``cell_properties``.
+    catabolism : Parameter
+        ``"supplied"`` uses ``catabolic_reaction`` as given. ``"fixed_yields"``
+        balances it from ``Y_Lac_Glc`` and ``Y_Gln_Glc``. ``"measured_yields"``
+        derives those two from ``Y_X_Glc``, ``Y_X_Gln`` and ``td_measured``.
+        Excess kinetics takes its catabolism from the kinetics instead.
+    Y_Lac_Glc, Y_Gln_Glc : Parameter
+        Catabolic yields [mol/mol glucose]. A value of ``None`` takes the yield
+        from the supplied catabolic reaction.
+    Y_X_Glc, Y_X_Gln : Parameter
+        Measured dry biomass yields on glucose and glutamine [g/g].
+    td_measured : Parameter
+        Doubling time at which those yields were measured [h].
+    """
+    anabolism: Parameter = field(default_factory=lambda: Parameter("Anabolism", "supplied", "-"))
+    catabolism: Parameter = field(default_factory=lambda: Parameter("Catabolism", "supplied", "-"))
+    Y_Lac_Glc: Parameter = field(default_factory=lambda: Parameter("Catabolic Lactate Yield", None, "mol/mol"))
+    Y_Gln_Glc: Parameter = field(default_factory=lambda: Parameter("Catabolic Glutamine Yield", None, "mol/mol"))
+    Y_X_Glc: Parameter = field(default_factory=lambda: Parameter("Biomass Yield on Glucose", None, "g/g"))
+    Y_X_Gln: Parameter = field(default_factory=lambda: Parameter("Biomass Yield on Glutamine", None, "g/g"))
+    td_measured: Parameter = field(default_factory=lambda: Parameter("Doubling Time of Yield Measurement", None, "h"))
+
+
 @dataclass
 class SharedMediumProperties:
     """Shared medium properties used across media definitions.
@@ -1154,6 +1197,7 @@ class GasTransferConstants:
     bubble_rise_velocity: Optional[Parameter] = None  # relative to the liquid (m/s)
 
 _POSITIVE_PARAMETERS = """
+    stoichiometry.Y_X_Glc stoichiometry.Y_X_Gln stoichiometry.td_measured
     cell_properties.td cell_properties.wet_cell_mass cell_properties.dry_mass_fraction
     cell_properties.M_biomass cell_properties.M_protein cell_properties.M_AAs_ex_glutamine
     cell_properties.X_viscosity_limit
@@ -1248,6 +1292,10 @@ class SimulationParameters:
         Perfusion settings.
     excess_kinetics : ExcessKineticsParameters, optional
         EXCESS-model settings.
+    stoichiometry : StoichiometryOptions, optional
+        Whether the reactions are used as supplied or derived. With a derived
+        option, ``anabolic_reaction``, ``catabolic_reaction`` and the biomass
+        values in ``cell_properties`` hold the derived numbers.
     metadata : dict of str to Any, optional
         Source and user metadata.
 
@@ -1274,6 +1322,12 @@ class SimulationParameters:
     perfusion: Optional[PerfusionParameters] = None
     excess_kinetics: Optional[ExcessKineticsParameters] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    stoichiometry: StoichiometryOptions = field(default_factory=StoichiometryOptions)
+
+    def __setstate__(self, state):
+        # Objects pickled before the stoichiometry section existed used supplied values.
+        self.__dict__.update(state)
+        self.__dict__.setdefault("stoichiometry", StoichiometryOptions())
 
     def __post_init__(self):
         # Calculate scaled flowrate if fed_batch parameters are present
@@ -1293,6 +1347,8 @@ class SimulationParameters:
         # loaded in a later file than acid_base_properties.
         self._apply_D_base_max_default()
         self._apply_D_acid_max_default()
+
+        self._apply_stoichiometry()
 
         # Add creation timestamp if not present
         if 'created' not in self.metadata:
@@ -1320,6 +1376,117 @@ class SimulationParameters:
         self.set_parameter_value(param_path, value)
 
     # Methods to get and set parameters using dot notation
+    def _restore_supplied_stoichiometry(self):
+        """Put back the values that a derived stoichiometry option replaced."""
+        backup = self.__dict__.pop("_supplied_stoichiometry", {})
+        for name, parameter in backup.get("cell", {}).items():
+            setattr(self.cell_properties, name, parameter)
+        for section in ("anabolic_reaction", "catabolic_reaction"):
+            if section in backup:
+                setattr(self, section, backup[section])
+        if "cell" in backup:
+            self.cell_properties.__post_init__()
+
+    def _apply_stoichiometry(self):
+        """Derive the reactions selected in the ``stoichiometry`` section.
+
+        The supplied values are kept aside, so that switching an option back to
+        ``"supplied"`` restores them.
+
+        Raises
+        ------
+        ParameterValidationError
+            If an option is unknown, an input is missing, or the inputs do not
+            give a possible reaction.
+        """
+        self._restore_supplied_stoichiometry()
+        options = self.stoichiometry
+        anabolism = options.anabolism.value
+        catabolism = options.catabolism.value
+        for label, value, choices in (("anabolism", anabolism, ANABOLISM_CHOICES),
+                                      ("catabolism", catabolism, CATABOLISM_CHOICES)):
+            if value not in choices:
+                raise ParameterValidationError(
+                    f"stoichiometry.{label} must be one of {', '.join(choices)}, got {value!r}")
+        if anabolism == "supplied" and catabolism == "supplied":
+            return
+
+        # Imported here: the models package imports this module.
+        from animakinetica.models import composition
+
+        cell = self.cell_properties
+        backup: Dict[str, Any] = {}
+        try:
+            if anabolism == "composition":
+                derived = composition.derive_anabolism(
+                    cell.protein_fraction.value, cell.lipid_fraction.value,
+                    cell.carbohydrate_fraction.value, cell.nucleic_acid_fraction.value)
+                values = {name: derived[name] for name in
+                          ("M_biomass", "M_protein", "M_AAs_ex_glutamine")}
+                values.update({f"biomass_{e}": derived["biomass"][e] for e in "CHON"})
+                backup["cell"] = {name: getattr(cell, name) for name in _DERIVED_CELL_FIELDS}
+                backup["anabolic_reaction"] = self.anabolic_reaction
+                for name, value in values.items():
+                    old = backup["cell"][name]
+                    setattr(cell, name, Parameter(old.name, float(value), old.unit))
+                coefficients = dict(derived["reaction"], delta_Hf=derived["delta_Hf"],
+                                    delta_Gf=derived["delta_Gf"])
+                self.anabolic_reaction = AnabolicReaction(**{
+                    name: Parameter(name, float(value),
+                                    "kJ/mol" if name.startswith("delta") else "-")
+                    for name, value in coefficients.items()})
+                cell.__post_init__()
+                self.__dict__["_supplied_stoichiometry"] = backup
+
+            if catabolism != "supplied":
+                if catabolism == "fixed_yields":
+                    Y_Lac_Glc, Y_Gln_Glc = self._fixed_catabolic_yields()
+                else:
+                    missing = [name for name in ("Y_X_Glc", "Y_X_Gln", "td_measured")
+                               if getattr(options, name).value is None]
+                    if missing:
+                        raise ValueError("Measured biomass yields need stoichiometry."
+                                         + ", stoichiometry.".join(missing) + ".")
+                    power = composition.maintenance_power(
+                        float(cell.wet_cell_mass), float(cell.dry_cell_mass),
+                        float(cell.M_biomass))
+                    Y_Lac_Glc, Y_Gln_Glc = composition.catabolic_yields_from_measured(
+                        float(options.Y_X_Glc), float(options.Y_X_Gln),
+                        float(options.td_measured),
+                        anabolic_Glc=-float(self.anabolic_reaction.Glc),
+                        anabolic_Gln=-float(self.anabolic_reaction.Gln),
+                        M_biomass=float(cell.M_biomass), power=power)
+                reaction = composition.catabolic_reaction_from_yields(Y_Lac_Glc, Y_Gln_Glc)
+                backup["catabolic_reaction"] = self.catabolic_reaction
+                self.catabolic_reaction = CatabolicReaction(**{
+                    name: Parameter(name, float(value),
+                                    "kJ/mol" if name.startswith("delta") else "-")
+                    for name, value in reaction.items()})
+                self.__dict__["_supplied_stoichiometry"] = backup
+        except ValueError as error:
+            self._restore_supplied_stoichiometry()
+            raise ParameterValidationError(str(error)) from error
+
+    def _fixed_catabolic_yields(self) -> Tuple[float, float]:
+        """Return ``(Y_Lac_Glc, Y_Gln_Glc)`` for the fixed-yield option.
+
+        Values in ``stoichiometry`` come first. Otherwise they are taken from the
+        supplied catabolic reaction.
+        """
+        supplied = self.catabolic_reaction
+        yields = []
+        for yield_name, species, sign in (("Y_Lac_Glc", "Lac", 1), ("Y_Gln_Glc", "Gln", -1)):
+            value = getattr(self.stoichiometry, yield_name).value
+            if value is None and supplied is not None:
+                if getattr(supplied, yield_name) is not None:
+                    value = getattr(supplied, yield_name).value
+                elif getattr(supplied, species) is not None and supplied.Glc is not None:
+                    value = sign * float(getattr(supplied, species)) / -float(supplied.Glc)
+            if value is None:
+                raise ValueError(f"Fixed catabolic yields need stoichiometry.{yield_name}.")
+            yields.append(float(value))
+        return yields[0], yields[1]
+
     def get_parameter(self, param_path: str) -> Parameter:
         """Return a :class:`Parameter` identified by a dotted path.
 
@@ -1500,6 +1667,8 @@ class SimulationParameters:
         """
         # Create a deep copy of base parameters
         modified_param_obj = copy.deepcopy(self)
+        # Change the supplied values, not ones derived from them.
+        modified_param_obj._restore_supplied_stoichiometry()
         
         # Apply optimized values
         for param_key, value in modifications.items():
@@ -1964,7 +2133,8 @@ class SimulationParameters:
             perfusion=perfusion,
             process_schedule=schedule,
             gas_transfer=gas_transfer,
-            metadata=metadata
+            metadata=metadata,
+            stoichiometry=StoichiometryOptions(**data.get('stoichiometry', {}))
         )
         return instance
     
@@ -2008,6 +2178,9 @@ class SimulationParameters:
         # Convert raw buffer dicts -> BufferDefinition objects
         self._convert_buffers(data)
 
+        # Merge into the supplied values, then derive again.
+        self._restore_supplied_stoichiometry()
+
         # Update each section
         for section_name in sections_to_update:
             if section_name == 'metadata':
@@ -2018,6 +2191,8 @@ class SimulationParameters:
             else:
                 print(f"Warning: Requested section '{section_name}' not found in {filepath}")
         
+        self._apply_stoichiometry()
+
         # Update metadata
         self._update_metadata(source_file=str(filepath))
         
@@ -2089,6 +2264,7 @@ class SimulationParameters:
             'perfusion': PerfusionParameters,
             'process_schedule': ProcessSchedule,
             'gas_transfer': GasTransferConstants,
+            'stoichiometry': StoichiometryOptions,
         }
         
         if section_name not in section_class_map:

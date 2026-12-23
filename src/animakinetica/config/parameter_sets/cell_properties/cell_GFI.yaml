@@ -34,22 +34,24 @@ cell_properties:
     # Fraction of wet cell mass that is dry mass
   protein_fraction:
     name: "Protein Fraction of Dry Mass"
-    value: 0.621621621621622
+    value: 0.46
     unit: "-"
-    # Fraction of dry mass that is protein
+    # Fraction of dry mass that is protein. The four macronutrient values are the GFI data and add
+    # up to 0.74; the model divides them by their sum (ash and small molecules are assumed to have
+    # the same composition as the whole cell).
   lipid_fraction:
     name: "Lipid Fraction of Dry Mass"
-    value: 0.189189189189189
+    value: 0.14
     unit: "-"
     # Fraction of dry mass that is lipid
   carbohydrate_fraction:
     name: "Carbohydrate Fraction of Dry Mass"
-    value: 0.027027027027027
+    value: 0.02
     unit: "-"
     # Fraction of dry mass that is carbohydrate
   nucleic_acid_fraction:
     name: "Nucleic Acids Fraction of Dry Mass"
-    value: 0.162162162162162
+    value: 0.12
     unit: "-"
     # Fraction of dry mass that is nucleic acids
   M_biomass:

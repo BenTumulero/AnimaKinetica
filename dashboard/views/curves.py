@@ -32,7 +32,10 @@ def kinetic_model(defaults: SimulationParameters, changes: dict,
                   models: dict) -> KineticModel:
     """The kinetic model that a run with these inputs would use."""
     with contextlib.redirect_stdout(io.StringIO()):
-        parameters = defaults.create_modified_parameter_object(dict(changes))
+        parameters = defaults.create_modified_parameter_object(
+            # The curves do not depend on the reactions, so an impossible
+            # stoichiometry choice does not remove them.
+            {p: v for p, v in changes.items() if not p.startswith("stoichiometry.")})
         stoichiometry = StoichiometricModel(parameters, mode=StoichiometryMode.CONSTANT)
         return create_kinetic_model(Kinetics.STOICHIOMETRIC, parameters,
                                     stoichiometry, **models)

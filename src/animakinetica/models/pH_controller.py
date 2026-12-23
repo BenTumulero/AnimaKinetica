@@ -19,7 +19,9 @@ __all__ = ["pHControllerModel"]
 
 
 PKA_LACTATE = 3.86
-PKA_CO2_1 = 6.35
+# Apparent first pKa of CO2 in culture medium at 37 degC (physiological ionic
+# strength); pure water at 25 degC would be 6.35.
+PKA_CO2_1 = 6.1
 PKA_CO2_2 = 10.33
 PKA_AMMONIA = 9.25
 

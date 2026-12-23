@@ -68,7 +68,8 @@ def test_time_runs_out_in_first_phase(mode):
 
 
 def test_full_fed_batch_run_ends_in_batch_phase():
-    data = simulation(OperatingMode.FEDBATCH).run_simulation()
+    # A window that leaves the last batch too little time to start feeding.
+    data = simulation(OperatingMode.FEDBATCH, max_culture_age=920.0).run_simulation()
     assert len(data.batches[-1].phases) == 1  # otherwise this run tests nothing
     for batch in data.batches:
         assert_traces_match_time(batch)

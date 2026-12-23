@@ -45,3 +45,21 @@ catabolic_reaction:
     name: "Gibbs Free Energy of Formation"
     value: -2029.87706862598
     unit: "kJ/mol"
+
+# Biomass yields from which this reaction follows: literature averages over several animal cell
+# lines in Frohlich, Harsini and Swartz (2025), GFI, Tables 3.5a and 3.5b
+# (https://doi.org/10.62468/xcjx6040). td_measured is an assumption, not a measurement.
+# Used only when stoichiometry.catabolism is "measured_yields".
+stoichiometry:
+  Y_X_Glc:
+    name: "Biomass Yield on Glucose"
+    value: 0.471
+    unit: "g/g"
+  Y_X_Gln:
+    name: "Biomass Yield on Glutamine"
+    value: 1.979
+    unit: "g/g"
+  td_measured:
+    name: "Doubling Time of Yield Measurement"
+    value: 18
+    unit: "h"

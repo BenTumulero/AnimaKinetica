@@ -326,6 +326,65 @@ Lactate and ammonia `IC100` values are terminal-event ceilings with every form e
 
 The anabolic reaction contains biomass-growth stoichiometry. The catabolic reaction can be supplied as explicit coefficients or in yield-based form using `Y_Lac_Glc` and `Y_Gln_Glc`, from which a CHON-balanced catabolic reaction is derived.
 
+### Stoichiometry from cell composition
+
+The `stoichiometry` parameter section decides whether the two reactions are used as supplied or derived. The choices are independent, and the default for both is `"supplied"`.
+
+| Parameter | Value | Meaning |
+| --- | --- | --- |
+| `anabolism` | `"supplied"` | `anabolic_reaction` as given. |
+| | `"composition"` | Reaction, biomass formula and molar masses from the protein, lipid, carbohydrate and nucleic-acid fractions in `cell_properties`. |
+| `catabolism` | `"supplied"` | `catabolic_reaction` as given. |
+| | `"fixed_yields"` | Balanced from `Y_Lac_Glc` and `Y_Gln_Glc` (mol per mol glucose). Left out, they are taken from the supplied reaction. |
+| | `"measured_yields"` | Both yields inferred from `Y_X_Glc`, `Y_X_Gln` (g dry cells per g) and `td_measured` (h). |
+
+```python
+params = SimulationParameters.load_parameters([
+    "base_parameters", "cell_properties/cell_GFI",
+    "stoichiometry/anab_GFI", "stoichiometry/cata_GFI",
+])
+derived = params.create_modified_parameter_object({
+    "stoichiometry.anabolism": "composition",
+    "stoichiometry.catabolism": "measured_yields",
+    "cell_properties.lipid_fraction": 0.20,
+})
+```
+
+With a derived option, `anabolic_reaction`, `catabolic_reaction` and the biomass values in `cell_properties` hold the derived numbers, so exports and pickles record what was simulated. Changing an option back to `"supplied"` on the same object restores the supplied values. A file saved from a derived object keeps the derived numbers, not the earlier supplied ones.
+
+#### Method
+
+Everything is per C-mol of dry cells, counting C, H, O and N.
+
+1. **Composition.** The four fractions are divided by their sum, `w_i = f_i / Σf_j`. Ash, minerals and small molecules are assumed to have the same composition as the whole cell.
+2. **Model compounds.** Lipid is palmitate (C16H32O2), carbohydrate CH2O, nucleic acid C9.5H10.75O7N3.75, and protein 20 amino acids in fixed mole fractions, minus one water per residue. Their mass-weighted elements give the biomass formula and its molar mass `M_X`.
+3. **Biomass synthesis.** One reaction per macronutrient, added together. Lipid and carbohydrate come from glucose. Each nitrogen of the nucleic acid comes from a glutamine that leaves as glutamate. Protein takes up its amino acids and releases water. Glucose follows from the electron balance; CO2 and water close the element balances.
+4. **Energy metabolism.** Per mol glucose, with lactate yield `L` and glutamine yield `g`:
+   `Glc + g Gln + (6 + 4.5g − 3L) O2 → L Lac + 2g NH3 + (6 + 5g − 3L) CO2 + (6 + 2g − 3L) H2O`
+5. **Measured yields.** The measured total use per C-mol biomass is `M_X / (Y_X · M_substrate)`. Subtracting the use for biomass synthesis leaves the catabolic use of glucose (`r`) and glutamine (`g·r`). `L` then follows from the energy balance `ΔH_cat(L, g) = −P / (μ r)`, with `μ = ln 2 / td_measured` and the maintenance power `P = 0.148 · WCM^0.75` pW per cell (wet mass in pg).
+
+**Worked example (GFI).** `Y_X_Glc = 0.471`, `Y_X_Gln = 1.979`, `td_measured = 18` with the GFI composition give `g = 0.137` and `L = 0.832`, the reaction in `stoichiometry/cata_GFI.yaml`.
+
+#### Limits
+
+- The GFI yields are averages over studies on several animal cell lines, not one measurement at one growth rate. The 18 h used with them is an assumption (the middle of the report's 12–24 h range).
+- The inferred lactate yield depends strongly on `td_measured`: the same GFI yields give about 1.07 at 15 h, 0.83 at 18 h and 0.35 at 24 h, and no possible reaction at 36 h. `td_measured` is therefore separate from the culture's `cell_properties.td`.
+- Inputs that leave no substrate for energy, or need a lactate yield outside `0 … 2 + 5g/3`, raise `ParameterValidationError`.
+- The amino-acid profile and model compounds are the same for every cell. Sulfur is not counted.
+- Excess kinetics takes its catabolism from the kinetics, so `catabolism` does not apply to it.
+
+#### Sources
+
+The method follows Humbird (2021), with data sources as named in the composition-stoichiometry workbook.
+
+- Humbird, D. (2021). Scale-up economics for cultured meat. *Biotechnology and Bioengineering*. <https://pmc.ncbi.nlm.nih.gov/articles/PMC8362201>
+- Frohlich, B., Harsini, F., and Swartz, E. (2025). *Optimizing cultivated meat techno-economics: Cell growth modeling review and recommendations.* Washington D.C.: Good Food Institute. <https://doi.org/10.62468/xcjx6040>. Source of the GFI composition (CHO data of Széliová et al. 2020) and biomass yields (Tables 3.5a and 3.5b).
+- Xie and Zhou, in Ozturk and Hu: amino-acid profile of 207 proteins.
+- Xiu et al. (1999): nucleic-acid formula.
+- Burnham, A. K. (2010). Estimating the heat of formation of foodstuffs and biomass.
+- Battley, E. H. (1998). *Thermochimica Acta* 326, 7–15.
+- Formation enthalpies and Gibbs energies of small molecules: Alberty, eQuilibrator, Atkins.
+
 ### Excess kinetics
 
 `Kinetics.EXCESS` uses empirical glucose and glutamine excess-rate terms to derive apparent catabolic glucose, glutamine, and lactate fluxes. These terms are feasibility-clamped and passed to the stoichiometric model, which reconstructs a full atom-balanced rate set including oxygen, carbon dioxide, amino acids, ammonia, metabolic water, and heat.

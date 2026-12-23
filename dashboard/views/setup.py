@@ -16,7 +16,7 @@ from animakinetica import (
 )
 from animakinetica.models.gas_controllers import cascade_order
 
-from views import curves
+from views import balance, composition_tab, curves
 from views.help import CHOICES, HELP
 
 STIRRED, FLASK, BAG, COLUMN, AIRLIFT = (
@@ -411,9 +411,15 @@ LABELS = {f.path: f.label for group in (
     GROWTH_FIELDS, INHIBITION_FIELDS, BODY_FIELDS, VESSEL_FIELDS, TRANSFER_FIELDS,
     GAS_FIELDS, MEDIUM, SCHEDULE_FIELDS, FEED_MEDIUM, FEED_OPERATION, PERFUSION_MEDIUM,
     PERFUSION_OPERATION) for f in group}
+LABELS.update(composition_tab.LABELS)
 
 FRACTIONS = [f"cell_properties.{name}_fraction"
              for name in ("protein", "lipid", "carbohydrate", "nucleic_acid")]
+
+# The two shake flask inputs that decide the pH together.
+BALANCE_INPUTS = ("reactor.y_CO2_min", "initial_conditions.C_CT_init")
+
+CELL_MASS = ["cell_properties.wet_cell_mass", "cell_properties.dry_mass_fraction"]
 
 PREFIX = "set:"
 CUSTOM = "Custom"
@@ -532,6 +538,8 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
     rows: list = []
     hints: list = []  # filled last, because they use values from other groups
     plots: list = []  # filled last too: the curves need all the inputs
+    balances: list = []  # and so does the shake flask CO2 and carbonate balance
+    wanted = balance.DEFAULT_WANTED  # equilibrium pH range, chosen beside the CO2 input
 
     def current(path: str) -> float:
         return changes.get(path, _value(defaults, path))
@@ -572,6 +580,16 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                                  "Now": f"{value:.4g}", "Unit": unit})
                 if _hint(field.path, value * scale, current, reactor, mode):
                     hints.append((st.empty(), field.path, value * scale))
+                if reactor == FLASK and field.path == "reactor.y_CO2_min":
+                    nonlocal wanted
+                    wanted = st.slider(
+                        "Wanted equilibrium pH of the medium", 6.0, 8.0,
+                        balance.DEFAULT_WANTED, 0.05, format="%.2f",
+                        key=f"{PREFIX}{_generation('all')}:{scope}:wanted_pH",
+                        help="The message below warns when the equilibrium pH with the "
+                             "incubator is outside this range. It does not change the simulation.")
+                if reactor == FLASK and field.path in BALANCE_INPUTS:
+                    balances.append((st.empty(), field.path))
 
     def inhibition(scope: str) -> None:
         """Render the inhibition models and the inputs each one needs."""
@@ -640,7 +658,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         start = ("Custom values, starting from"
                  if st.session_state.cell_preset == CUSTOM else "Starting values come from")
         st.caption(f"{start} the {cell_set} preset. Its reaction stoichiometry is "
-                   "used as it is.")
+                   f"used unless you choose otherwise on the {COMPOSITION_TAB} tab.")
         scope = f"{cell_set}:{_generation('cells')}"
         st.markdown("**Growth**")
         # Filled at the end, when the inhibition models are known.
@@ -670,13 +688,18 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                     group(None, [field], scope, _mark_custom, width=1)
         inhibition(scope)
     with tabs[COMPOSITION_TAB]:
-        st.caption(f"The cell preset on the {CELLS_TAB} tab sets these values and "
-                   "the reaction stoichiometry.")
-        group("Size and composition", BODY_FIELDS, scope, _mark_custom)
-        total = sum(changes.get(path, _value(defaults, path)) for path in FRACTIONS)
-        if abs(total - 1) > 0.005:
-            st.warning("Protein, lipid, carbohydrate, and nucleic acid fractions "
-                       f"add up to {total:.3g}, not 1.")
+        st.caption(f"The cell preset on the {CELLS_TAB} tab sets the starting values "
+                   "and the supplied reaction coefficients.")
+
+        def cell_inputs(paths: list) -> Callable[[], None]:
+            fields = [f for f in BODY_FIELDS if f.path in paths]
+            return lambda: group(None, fields, scope, _mark_custom)
+
+        fill_reactions = composition_tab.render(
+            f"{PREFIX}{_generation('all')}:{scope}", defaults, changes, rows,
+            _mark_custom, cell_inputs(FRACTIONS), cell_inputs(CELL_MASS),
+            cell_inputs([f.path for f in BODY_FIELDS
+                         if f.path not in FRACTIONS + CELL_MASS]))
     with tabs[REACTOR_TAB]:
         # No title: these continue the Process section that the run page started.
         group(None, SCHEDULE_FIELDS, reactor_set)
@@ -700,8 +723,24 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                    if feed is None or f.path != "reactor.F_L_max_specific"], reactor_set)
             group("Medium formulation", PERFUSION_MEDIUM, reactor_set)
 
+    fill_reactions()
     for slot, path, value in hints:
         slot.caption(_hint(path, value, current, reactor, mode))
+    if balances:
+        try:
+            result = balance.carbonate_balance(defaults, changes, wanted)
+        except (ValueError, ZeroDivisionError) as error:
+            for slot, _ in balances:
+                slot.caption(f"No CO2 and carbonate balance for these values: {error}")
+        else:
+            others = {
+                "reactor.y_CO2_min": (f"{result.C_CT:.3g} mmol/L total carbonate "
+                                      "(Medium tab)"),
+                "initial_conditions.C_CT_init": (
+                    f"an incubator CO2 fraction of {result.y_CO2:.3g} ({GAS_TAB} tab)"),
+            }
+            for slot, path in balances:
+                balance.show(slot, result, others[path])
     with overview:
         st.latex(_growth_equation(models))
         if current("kinetics.t_lag") > 0:

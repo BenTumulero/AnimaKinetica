@@ -1818,7 +1818,13 @@ class CellCultureSimulation:
         """
         dry_cell_mass    = self.parameters.cell_properties.dry_cell_mass   # g/cell
         wet_cell_mass    = self.parameters.cell_properties.wet_cell_mass   # g/cell
-        protein_fraction = self.parameters.cell_properties.protein_fraction
+        # Share of protein in the four macronutrients; ash and small molecules are
+        # assumed to have the same composition as the whole cell.
+        cell = self.parameters.cell_properties
+        macronutrients = sum(float(f) for f in (
+            cell.protein_fraction, cell.lipid_fraction,
+            cell.carbohydrate_fraction, cell.nucleic_acid_fraction))
+        protein_fraction = float(cell.protein_fraction) / macronutrients if macronutrients > 0 else 0.0
         cells_per_mol = float(self.parameters.cell_properties.cells_per_mol)
 
         V_max            = self.parameters.reactor.V_max / 1000            # m³

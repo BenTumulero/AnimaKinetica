@@ -19,7 +19,10 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
   the defaults for that type; a rocking bag also asks for the bag size, which
   selects the kLa correlation. Only the parameters
   that act in that process are offered, with sliders for bounded values and
-  derived numbers such as volumes and % air saturation. A table lists what
+  derived numbers such as volumes and % air saturation. In a shake flask, the incubator CO2
+  and the total carbonate of the medium each carry a message with its equilibrium pH with the gas. It
+  warns when that falls outside a range you choose (7.0 to 7.6 at first) and gives the CO2 and
+  carbonate ranges that would put it inside (`views/balance.py`). A table lists what
   differs from the preset. The cell preset is chosen in the Growth and Inhibition tab; it
   changes to "Custom" when a cell value is edited. The same tab selects
   the inhibition model for lactate, ammonia and osmolality, or "No
@@ -50,7 +53,7 @@ The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 | Tab | Sub-tab | Content |
 |---|---|---|
 | Setup | Growth and Inhibition | Cell preset, growth, nutrient limitation, inhibition |
-| Setup | Cell Composition and stoichiometry | Cell size and composition |
+| Setup | Cell Composition and stoichiometry | The full reaction built in four steps: biomass synthesis (anabolic), cell mass and maintenance power, energy metabolism (catabolic), and the sum of the two. Only the inputs of the chosen options are shown |
 | | Reactor & operation | Reactor, operating mode, duration, schedule, vessel |
 | | Gas and pH | Gas control cascade, gas transfer model and values, gas supply, pH |
 | | Medium | Starting medium |

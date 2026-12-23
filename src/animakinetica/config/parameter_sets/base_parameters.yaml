@@ -370,4 +370,18 @@ gas_transfer:
     value: 1
     unit: "-"
     # 1: the gas phase is well mixed, so O2 and CO2 transfer are limited by what the
-    # gas flow carries. 0: the gas keeps its inlet composition (earlier behaviour).
+    # gas flow carries. 0: the gas keeps its inlet composition (earlier behaviour).
+
+# How the reactions are obtained (see README, "Stoichiometry from cell composition").
+# The method and its sources are described in models/composition.py.
+stoichiometry:
+  anabolism:
+    name: "Anabolism"
+    value: "supplied"   # "supplied" or "composition" (from the fractions in cell_properties)
+    unit: "-"
+  catabolism:
+    name: "Catabolism"
+    value: "supplied"   # "supplied", "fixed_yields" or "measured_yields"
+    unit: "-"
+  # fixed_yields:    Y_Lac_Glc, Y_Gln_Glc [mol/mol]. Left out: taken from the supplied catabolic reaction.
+  # measured_yields: Y_X_Glc, Y_X_Gln [g dry cells/g] and td_measured [h].

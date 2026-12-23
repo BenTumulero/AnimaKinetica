@@ -24,6 +24,11 @@ def _phi(name: str) -> str:
 
 HELP = {
     # Cells: growth
+    "stoichiometry.Y_Lac_Glc": 'Lactate made per glucose in energy metabolism only. Higher values give less energy per glucose, so more glucose and lactate but less oxygen use.',
+    "stoichiometry.Y_Gln_Glc": 'Glutamine burned per glucose in energy metabolism only. Higher values use more glutamine and oxygen and release more ammonia.',
+    "stoichiometry.Y_X_Glc": 'Grams of dry cells grown per gram of glucose, measured over all uses. The part not needed for biomass goes to energy.',
+    "stoichiometry.Y_X_Gln": 'Grams of dry cells grown per gram of glutamine, measured over all uses. It sets how much glutamine is burned per glucose.',
+    "stoichiometry.td_measured": 'Doubling time at which the two biomass yields are taken to hold. It strongly affects the inferred lactate yield and does not change the maximum growth rate. For the GFI preset, 18 h is an assumption: its yields are averages over several studies.',
     "cell_properties.td": "Shortest doubling time, at unlimited nutrients and no inhibition; it sets the maximum growth rate, ln(2) / doubling time. A longer doubling time gives slower growth, longer batches and a lower space-time yield.",
     "initial_conditions.X_inoc": "Viable cell concentration at the start. A larger inoculum reaches the end of the batch sooner and usually raises the space-time yield. Later batches start from carried-over cells.",
     "kinetics.t_lag": "Growth is reduced during this time after the start and reaches its normal rate at the end of it. A longer lag phase delays the whole batch.",
@@ -51,10 +56,10 @@ HELP = {
     "cell_properties.cell_density": UNUSED,
     "cell_properties.wet_cell_mass": "Wet mass of one cell, in pg. Heavier cells need more substrate and oxygen each, so the final cell number falls, while biomass in kg can rise. It also converts cells/L to g/L.",
     "cell_properties.dry_mass_fraction": "Dry share of the wet cell mass. A higher value means more dry matter to build per cell, so more substrate use per cell and fewer cells, but more dry biomass per cell.",
-    "cell_properties.protein_fraction": "Used only for the 'Protein use' indicator (amino-acid nitrogen fed per kg of harvested protein). It does not change growth or any profile.",
-    "cell_properties.lipid_fraction": UNUSED + " The biomass formula used in the balances is set separately.",
-    "cell_properties.carbohydrate_fraction": UNUSED + " The biomass formula used in the balances is set separately.",
-    "cell_properties.nucleic_acid_fraction": UNUSED + " The biomass formula used in the balances is set separately.",
+    "cell_properties.protein_fraction": "Share of protein in dry mass. More protein means more amino-acid and less glucose use per cell when synthesis is from composition. Also sets the 'Protein use' indicator. Acts on the reactions only when biomass synthesis is set to 'From composition'; the four shares are divided by their sum.",
+    "cell_properties.lipid_fraction": "Share of lipid in dry mass. Lipid is reduced, so more of it needs more glucose per gram of cells. Acts on the reactions only when biomass synthesis is set to 'From composition'; the four shares are divided by their sum.",
+    "cell_properties.carbohydrate_fraction": "Share of carbohydrate in dry mass. It is made from glucose. Acts on the reactions only when biomass synthesis is set to 'From composition'; the four shares are divided by their sum.",
+    "cell_properties.nucleic_acid_fraction": "Share of RNA and DNA in dry mass. More of it uses more glutamine and releases more glutamate. Acts on the reactions only when biomass synthesis is set to 'From composition'; the four shares are divided by their sum.",
     "cell_properties.Xv_min": "The run stops if cells fall below this, for example by washout, and no new batch is inoculated from fewer than 1.5 times this. It has no effect on a healthy culture.",
     "cell_properties.X_viscosity_limit": "The run stops when cells reach this concentration (broth too viscous). It only matters in processes that get this dense, such as perfusion.",
     # Vessel
@@ -83,7 +88,7 @@ HELP = {
     "reactor.Fg_max": "Highest gas flow. It caps oxygen transfer and CO2 removal. It has no effect if the control never needs that much.",
     "reactor.y_O2_min": "Oxygen share of the inlet gas before enrichment (0.21 is air), or the held value.",
     "reactor.y_O2_max": "Highest oxygen share of the inlet gas. It only matters when the control needs enrichment; too low a value then lets oxygen run out.",
-    "reactor.y_CO2_min": "Lowest CO2 share of the inlet gas. CO2 is used to lower pH; in a shake flask this is the incubator CO2 and it decides the pH.",
+    "reactor.y_CO2_min": "Lowest CO2 share of the inlet gas. CO2 is used to lower pH; in a shake flask this is the incubator CO2, which together with the total carbonate of the medium decides the pH.",
     "reactor.y_CO2_max": "Highest CO2 share the pH control may use to lower pH.",
     "reactor.DO_setpoint": "Dissolved oxygen the control tries to hold. A higher setpoint needs more gas or stirring and, with these presets, slightly slows growth through oxygen inhibition.",
     "reactor.pH_setpoint": "pH the control aims for. Note: the starting pH stays at 7.2, so a setpoint 0.2 or more away from 7.2 (with tolerance 0.2) stops the run at once. Within that range it did not change results in tests.",
@@ -147,6 +152,8 @@ HELP = {
 }
 
 CHOICES = {
+    "anabolism": "Supplied uses the preset's growth reaction. From composition derives it, the biomass formula and its molar mass from the four fractions.",
+    "catabolism": "Supplied uses the preset's energy reaction. The other options balance it from two yields, given directly or inferred from measured biomass yields.",
     "cell": "Sets the starting values of the cell parameters and the reaction stoichiometry of the cell line.",
     "reactor": "Changes the gas transfer correlation, the allowed controls and the starting vessel values.",
     "mode": "Decides the phases of the process: whether medium is fed, exchanged or removed.",

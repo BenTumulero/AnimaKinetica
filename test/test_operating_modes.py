@@ -26,17 +26,17 @@ PERFUSION = {"perfusion_strategy": PerfusionStrategy.CONSTANT}
 # feed_conversion_efficiency_kg_kg) for one batch. They record the behaviour with
 # the gas balance (added after v1.1.1), not experimental data. Update them only for an intended model change.
 CASES = {
-    OperatingMode.BATCH: ({}, [], (0.383707, 0.641815, 4.18965)),
+    OperatingMode.BATCH: ({}, [], (0.407851, 0.641816, 4.18965)),
     OperatingMode.BATCH_WITH_STARTUP_FEDBATCH: (
-        FEED, ["fed_batch"], (0.269979, 0.539858, 3.39661)),
-    OperatingMode.FEDBATCH: (FEED, ["fed_batch"], (0.232189, 0.713061, 4.48635)),
+        FEED, ["fed_batch"], (0.277382, 0.53946, 3.39459)),
+    OperatingMode.FEDBATCH: (FEED, ["fed_batch"], (0.240097, 0.714512, 4.49612)),
     OperatingMode.CHEMOSTAT: (
-        FEED, ["fed_batch", "chemostat"], (0.537697, 0.805021, 4.43283)),
-    OperatingMode.PERFUSION: (PERFUSION, ["perfusion"], (0.416898, 1.08351, 5.96509)),
+        FEED, ["fed_batch", "chemostat"], (0.539722, 0.807375, 4.44524)),
+    OperatingMode.PERFUSION: (PERFUSION, ["perfusion"], (0.428627, 1.05515, 5.81031)),
     OperatingMode.CONCENTRATED_FEDBATCH: (
-        FEED | PERFUSION, ["fed_batch", "perfusion"], (0.766091, 0.860613, 4.80811)),
+        FEED | PERFUSION, ["fed_batch", "perfusion"], (0.790149, 0.852108, 4.76084)),
     OperatingMode.CONTINUOUS_PERFUSION: (
-        FEED | PERFUSION, ["fed_batch", "perfusion"], (1.474, 0.847305, 4.63922)),
+        FEED | PERFUSION, ["fed_batch", "perfusion"], (1.5057, 0.835535, 4.57457)),
 }
 
 

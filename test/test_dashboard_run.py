@@ -412,7 +412,9 @@ def test_every_input_has_hover_text():
     from views.help import HELP
     from views.setup import LABELS
 
-    assert set(HELP) == set(LABELS)
+    # The two choices have their text in CHOICES, like the other selectors.
+    assert set(HELP) == {p for p in LABELS
+                         if p not in ("stoichiometry.anabolism", "stoichiometry.catabolism")}
     for mode in (OperatingMode.FEDBATCH, OperatingMode.CONTINUOUS_PERFUSION):
         app = open_form(mode)
         assert all(w.help for w in [*app.slider, *app.number_input, *app.selectbox]
@@ -490,3 +492,76 @@ def test_reactor_view_shows_the_saved_result(tmp_path):
     widget(app.radio, "Source").set_value("pickle").run()
     assert not app.exception
     assert drawing(app) == before
+
+
+def test_stoichiometry_choices_reach_the_model():
+    app = open_form(OperatingMode.FEDBATCH)
+    widget(app.selectbox, "Duration").set_value("One batch").run()
+    widget(app.selectbox, "Biomass synthesis").set_value("composition").run()
+    widget(app.selectbox, "Energy metabolism").set_value("measured_yields").run()
+    assert not app.exception and not app.error
+    assert widget(app.number_input, "Measured biomass yield on glucose").value == 0.471
+    widget(app.slider, "Lipid fraction").set_value(0.2).run()
+    widget(app.button, "Run simulation").click().run()
+    assert not app.exception and not app.error
+    parameters = app.session_state["run_result"][1].simulation_object.parameters
+    assert parameters.stoichiometry.anabolism.value == "composition"
+    assert float(parameters["cell_properties.lipid_fraction"]) == 0.2
+
+
+def test_impossible_stoichiometry_blocks_the_run():
+    app = open_form(OperatingMode.FEDBATCH, "Humbird (wild type)")
+    widget(app.selectbox, "Energy metabolism").set_value("measured_yields").run()
+    assert not app.exception
+    assert any("Y_X_Glc" in e.value or "measured" in e.value.lower() for e in app.error)
+    assert widget(app.button, "Run simulation").disabled
+
+
+def test_shake_flask_reports_the_equilibrium_pH_against_the_wanted_range():
+    app = open_form(OperatingMode.BATCH)
+    widget(app.selectbox, "Reactor").set_value("Shake flask").run()
+
+    def messages(elements):
+        return [m.value for m in elements if "equilibrium pH of the medium" in m.value]
+
+    # one at the incubator CO2 and one at the carbonate
+    assert len(messages(app.success)) == 2 and not messages(app.warning)
+    assert all("pH 7.44" in text for text in messages(app.success))
+
+    widget(app.slider, "Total carbonate").set_value(50.0).run()
+    assert len(messages(app.warning)) == 2
+    assert all("outside your range" in text for text in messages(app.warning))
+
+    widget(app.slider, "Wanted equilibrium pH").set_value((7.0, 7.9)).run()
+    assert not app.exception and not messages(app.warning)
+    assert len(messages(app.success)) == 2
+
+def test_only_the_inputs_of_the_chosen_options_are_shown():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def shown():
+        return labels(app) & {"Protein fraction of dry mass", "Lactate produced per glucose",
+                              "Measured biomass yield on glucose", "Wet cell mass"}
+
+    assert shown() == {"Wet cell mass"}
+    widget(app.selectbox, "Biomass synthesis").set_value("composition").run()
+    widget(app.selectbox, "Energy metabolism").set_value("fixed_yields").run()
+    assert shown() == {"Wet cell mass", "Protein fraction of dry mass",
+                       "Lactate produced per glucose"}
+    widget(app.selectbox, "Energy metabolism").set_value("measured_yields").run()
+    assert shown() == {"Wet cell mass", "Protein fraction of dry mass",
+                       "Measured biomass yield on glucose"}
+    assert not app.exception and not app.error
+
+
+@pytest.mark.parametrize("cell_set", ["GFI", "Humbird (wild type)"])
+def test_full_reaction_is_anabolic_plus_catabolic_and_balanced(cell_set):
+    sys.path.insert(0, str(APP.parent))
+    from views.composition_tab import full_reaction
+    from views.run import load_defaults
+
+    params = load_defaults(cell_set, None, "FEDBATCH")
+    anabolic, n, catabolic, full = full_reaction(params)
+    for species, value in full.items():
+        assert value == pytest.approx(anabolic[species] + n * catabolic[species]), species
+    assert anabolic["DCM"] == 1 and catabolic["DCM"] == 0 and n > 0
