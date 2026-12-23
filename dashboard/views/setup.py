@@ -16,6 +16,8 @@ from animakinetica import (
 )
 from animakinetica.models.gas_controllers import cascade_order
 
+from views.help import CHOICES, HELP
+
 STIRRED, FLASK, BAG, COLUMN, AIRLIFT = (
     "stirred_tank", "shake_flask", "rocking_bag", "bubble_column", "airlift")
 
@@ -374,10 +376,11 @@ def _input(field: Field, default: float, unit: str, scale: float, scope: str,
     key = f"{PREFIX}{_generation('all')}:{scope}:{field.path}"
     if field.slider:
         return st.slider(label, low, high, default, _step(low, high),
-                         format="%.4g", key=key, on_change=on_change)
+                         format="%.4g", key=key, on_change=on_change,
+                        help=HELP.get(field.path))
     step = default / 20 if default else (high - low) / 100
     return st.number_input(label, low, high, default, step, format="%.4g", key=key,
-                           on_change=on_change)
+                           on_change=on_change, help=HELP.get(field.path))
 
 
 def _reset() -> None:
@@ -455,7 +458,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         st.session_state.setdefault("cell_preset", cell_set)
         st.columns(3)[0].selectbox(
             "Cell preset", [*presets, CUSTOM], key="cell_preset",
-            on_change=_choose_preset)
+            on_change=_choose_preset, help=CHOICES["cell"])
         start = ("Custom values, starting from"
                  if st.session_state.cell_preset == CUSTOM else "Starting values come from")
         st.caption(f"{start} the {cell_set} preset. Its reaction stoichiometry is "

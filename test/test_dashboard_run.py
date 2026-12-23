@@ -1,6 +1,7 @@
 """Dashboard run form: every operating mode, input conflicts, and the export."""
 
 import io
+import sys
 import zipfile
 from pathlib import Path
 
@@ -247,6 +248,18 @@ def test_cell_concentrations_are_in_billions_per_litre_with_cell_matter():
         4 * table["Final Cell Density (10^9 cells/L)"])
     assert table["Final Cell Density (g/L DCM)"] == pytest.approx(
         table["Final Cell Density (g/L WCM)"] / 4)
+
+
+def test_every_input_has_hover_text():
+    sys.path.insert(0, str(APP.parent))
+    from views.help import HELP
+    from views.setup import LABELS
+
+    assert set(HELP) == set(LABELS)
+    for mode in (OperatingMode.FEDBATCH, OperatingMode.CONTINUOUS_PERFUSION):
+        app = open_form(mode)
+        assert all(w.help for w in [*app.slider, *app.number_input, *app.selectbox]
+                   if w.label != "Result file")
 
 
 def test_cell_preset_sets_the_values_and_turns_custom_on_edit():

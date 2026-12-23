@@ -58,6 +58,9 @@ The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 | | Balances | Inlet, outlet, and net amount per compound |
 | | CHON closure | Interactive CHON closure computation |
 
+Every input has hover text (the ? icon) saying what the value does in the
+model; the texts are in `views/help.py`.
+
 Cell concentrations are shown in 10⁹ cells/L, with the equivalent wet (WCM) and
 dry (DCM) cell matter in g/L.
 

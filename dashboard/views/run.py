@@ -28,6 +28,7 @@ from animakinetica.models.gas_controllers import (
 
 from sources import DashboardModel, PickleSource
 from views import setup
+from views.help import CHOICES
 from views.setup import LABELS
 
 FEED_MODES = {
@@ -173,17 +174,16 @@ def select_setup() -> tuple[Setup, dict]:
     with tabs[setup.REACTOR_TAB]:
         st.markdown("**Process**")
         first, second, third = st.columns(3)
-    first.selectbox("Reactor", list(REACTORS), key="reactor")
+    first.selectbox("Reactor", list(REACTORS), key="reactor", help=CHOICES["reactor"])
     second.selectbox(
-        "Operating mode", modes, key="operating_mode",
+        "Operating mode", modes, key="operating_mode", help=CHOICES["mode"],
         format_func=lambda m: m.value.replace("-", " ").capitalize(),
     )
-    horizon = third.selectbox("Duration", list(HORIZONS))
+    horizon = third.selectbox("Duration", list(HORIZONS), help=CHOICES["duration"])
     if reactor in BAG_SIZES.values():
         reactor = BAG_SIZES[third.selectbox(
             "Bag size", list(BAG_SIZES),
-            help="Sets the starting values and the kLa correlation, which was "
-                 "measured in a bag of this size.")]
+            help=CHOICES["bag"])]
     # The preset is chosen in the Cells tab.
     cell_set = setup.base_preset(list(CELL_SETS))
 
@@ -197,7 +197,7 @@ def select_setup() -> tuple[Setup, dict]:
         "Gas control cascade", controllers,
         index=controllers.index(default_gas_controller(defaults)),
         format_func=ACTUATORS.get, key=f"gas_controller:{reactor_type}",
-        help="The order in which the settings are raised to hold dissolved oxygen.",
+        help=CHOICES["cascade"],
     )
     models = list(GAS_MODELS)
     if reactor_type == "shake_flask":
@@ -208,18 +208,19 @@ def select_setup() -> tuple[Setup, dict]:
     plug = phase is not None and str(phase.value) == "plug_flow"
     gas_model = transfer.selectbox(
         "Gas transfer model", models, index=models.index(models[1] if plug else models[0]),
-        key=f"gas_model:{reactor_type}",
+        key=f"gas_model:{reactor_type}", help=CHOICES["gas_model"],
     )
     feed = perfusion = None
     if mode in FEED_MODES:
         feed = tabs["Feed"].columns(2)[0].selectbox(
             "Feed strategy", list(FeedStrategy),
             index=list(FeedStrategy).index(FeedStrategy.EXPONENTIAL),
-            format_func=_words,
+            format_func=_words, help=CHOICES["feed"],
         )
     if mode in PERFUSION_MODES:
         perfusion = tabs["Perfusion"].columns(2)[0].selectbox(
-            "Perfusion strategy", list(PerfusionStrategy), format_func=_words)
+            "Perfusion strategy", list(PerfusionStrategy), format_func=_words,
+            help=CHOICES["perfusion"])
     choice = Setup(mode, reactor, cell_set, gas_controller, gas_model, feed,
                    perfusion, horizon)
     return choice, tabs
