@@ -180,7 +180,7 @@ The `OperatingMode` enum selects the phase sequence and material balances. Some 
 
 ### Phase transitions and terminal events
 
-The engine automatically attaches relevant terminal events to each ODE phase. Standard safety and depletion events include glucose, glutamine, amino-acid, and oxygen depletion; pH deviation; minimum viable-cell density; viscosity limit; lactate and ammonia IC100 ceilings; and, for fed-batch-derived phases, maximum reactor volume.
+The engine automatically attaches relevant terminal events to each ODE phase. Standard safety and depletion events include glucose, glutamine, amino-acid, and oxygen depletion; pH deviation; minimum viable-cell density; viscosity limit; lactate and ammonia IC100 ceilings (not for a metabolite whose inhibition model is `"none"`); and, for fed-batch-derived phases, maximum reactor volume.
 
 Optional process transitions are configured through YAML:
 
@@ -298,10 +298,11 @@ sim = CellCultureSimulation(
 )
 ```
 
-Supported forms are `"linear"`, `"exponential"`, `"hyperbolic"`, and `"power_decay"`. Each form uses its own constants, and only those:
+Supported forms are `"linear"`, `"exponential"`, `"hyperbolic"`, `"power_decay"`, and `"none"`. Each form uses its own constants, and only those:
 
 | Form | Growth factor | Constants used |
 | --- | --- | --- |
+| `none` | $1$ (no inhibition) | none |
 | `linear` | $1 - C/IC_{100}$ | `IC100_*` |
 | `exponential` | $\exp(-C/IC_{50})$ | `IC50_*` |
 | `hyperbolic` | $1/(1 + C/IC_{50})$ | `IC50_*` |
@@ -309,7 +310,9 @@ Supported forms are `"linear"`, `"exponential"`, `"hyperbolic"`, and `"power_dec
 
 For osmolality, $C$ is the distance from `Osm_baseline_inhibition`, in either direction, and the IC values are absolute osmolalities. Ensure that the selected form's constants are present in the `kinetics` section.
 
-Oxygen and dissolved CO2 have one fixed form each and no selector: oxygen uses $IC_{50}^{n}/(IC_{50}^{n} + (C - C_{O_2,inh,min})^{n})$ and CO2 uses $1 - (C/IC_{100})^{n}$, so `IC50_CO2` is not used by the model. Lactate and ammonia `IC100` values are used whatever the form is selected: they are terminal-event ceilings and scale the toxicity-based perfusion strategies.
+Oxygen and dissolved CO2 have one form each, which can be switched off: `inhibition_model_O2` is `"hill"` (default) or `"none"`, and uses $IC_{50}^{n}/(IC_{50}^{n} + (C - C_{O_2,inh,min})^{n})$; `inhibition_model_CO2` is `"power"` (default) or `"none"`, and uses $1 - (C/IC_{100})^{n}$, so `IC50_CO2` is not used by the model.
+
+Lactate and ammonia `IC100` values are terminal-event ceilings with every form except `"none"`, which also removes that stop condition. They scale the toxicity-based perfusion strategies with every form, `"none"` included.
 
 ### Stoichiometry modes
 

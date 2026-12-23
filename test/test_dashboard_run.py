@@ -2,13 +2,15 @@
 
 import base64
 import io
+import json
 import sys
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from animakinetica import FeedStrategy, GasController, OperatingMode
+from animakinetica import FeedStrategy, GasController, OperatingMode, PerfusionStrategy
 from animakinetica.models.gas_controllers import allowed_gas_controllers
 
 pytest.importorskip("streamlit")
@@ -174,10 +176,16 @@ def test_choices_sit_in_their_tabs():
     schedule = {"Maximum culture age", "Yearly uptime"}
     assert schedule <= {w.label.split(" (")[0] for w in tabs["Reactor & operation"].slider}
     assert not schedule & {w.label.split(" (")[0] for w in tabs["Medium"].slider}
-    for name in ("Feed", "Perfusion"):
-        assert [w.label for w in tabs[name].selectbox] == [f"{name} strategy"]
+    for name, strategy in (("Fed-batch", "Feed"), ("Perfusion", "Perfusion")):
+        assert [w.label for w in tabs[name].selectbox] == [f"{strategy} strategy"]
         assert {"**Operation**", "**Medium formulation**"} <= {
             m.value for m in tabs[name].markdown}
+    assert list(tabs).index("Growth and Inhibition") + 1 == list(tabs).index(
+        "Cell Composition and stoichiometry")
+    composition = tabs["Cell Composition and stoichiometry"]
+    assert any(w.label.startswith("Dry mass fraction") for w in composition.slider)
+    assert not any(w.label.startswith("Dry mass fraction")
+                   for w in tabs["Growth and Inhibition"].slider)
     assert {w.label for w in tabs["Gas and pH"].selectbox} == {
         "Gas control cascade", "Gas transfer model"}
 
@@ -189,7 +197,7 @@ def test_choices_sit_in_their_tabs():
 
     # A mode that it does support is kept.
     widget(app.selectbox, "Operating mode").set_value(OperatingMode.BATCH).run()
-    assert "Feed" not in {tab.label for tab in app.tabs}
+    assert "Fed-batch" not in {tab.label for tab in app.tabs}
     widget(app.selectbox, "Reactor").set_value("Airlift").run()
     assert widget(app.selectbox, "Operating mode").value is OperatingMode.BATCH
     transfer = {w.label.split(" (")[0]
@@ -274,7 +282,8 @@ def test_inhibition_model_sets_its_own_inputs_and_reaches_the_model():
     # The IC100 stays: it stops the run and scales the perfusion strategies.
     assert "Lactate IC100" in shown
     assert any("not used by this model" in c.value for c in app.caption)
-    assert any("1 / (1 + C / IC50)" in c.value for c in app.caption)
+    assert any(r"g_{Lac} = \frac{1}{1 + C_{Lac} / IC_{50,Lac}}" in e.value
+               for e in app.latex)
 
     model("Osmolality").set_value("power_decay").run()
     assert "Osmolality power-decay exponent" in labels(app)
@@ -301,6 +310,101 @@ def test_inhibition_model_sets_its_own_inputs_and_reaches_the_model():
     # Choosing another model afterwards marks the results as old.
     model("Ammonia").set_value("linear").run()
     assert any("settings changed" in w.value for w in app.warning)
+
+
+def test_no_inhibition_hides_inputs_and_reaches_the_model():
+    app = open_form(OperatingMode.FEDBATCH)
+    names = ("Lactate", "Ammonia", "Osmolality", "Oxygen", "Carbon dioxide")
+    for name in names:
+        widget(app.selectbox, f"{name} inhibition model").set_value("none").run()
+    assert not app.exception and not app.error
+    assert any("5 parameters changed" in m.value for m in app.markdown)
+    assert not {label for label in labels(app)
+                if "IC50" in label or "IC100" in label or "inhibition" in label
+                or label == "Reference osmolality"}
+
+    widget(app.button, "Run simulation").click().run()
+    assert not app.exception and not app.error
+    simulation = app.session_state["run_result"][1].simulation_object
+    factors = simulation.kinetic_model.calculate_inhibition_factors(
+        C_Lac=500.0, C_Amm=100.0, C_O2=1.0, C_CO2=50.0, Osm=900.0)
+    assert set(factors.values()) == {1.0}
+
+    # The toxicity-based perfusion strategies still scale with the IC100.
+    app = open_form(OperatingMode.PERFUSION)
+    widget(app.selectbox, "Perfusion strategy").set_value(
+        PerfusionStrategy.TOXICITY_BASED_STEP).run()
+    widget(app.selectbox, "Lactate inhibition model").set_value("none").run()
+    assert "Lactate IC100" in labels(app)
+
+
+def test_setup_curves_follow_the_chosen_models_and_values():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def curves():
+        cells = next(tab for tab in app.tabs if tab.label == "Growth and Inhibition")
+        specs = [json.loads(chart.proto.spec) for chart in cells.get("plotly_chart")]
+        return {spec["layout"]["xaxis"]["title"]["text"]: spec for spec in specs}
+
+    def factors(title):
+        values = curves()[title]["data"][0]["y"]
+        return json.dumps(values)
+
+    lactate = "Lactate Concentration (mmol/L)"
+    assert len(curves()) == 9  # lag, three nutrients and five inhibitors
+    assert not app.exception
+
+    before = factors(lactate)
+    widget(app.selectbox, "Lactate inhibition model").set_value("linear").run()
+    linear = factors(lactate)
+    assert linear != before
+    widget(app.slider, "Lactate IC100").set_value(200.0).run()
+    assert factors(lactate) != linear
+
+    before = factors("Time (h)")
+    widget(app.slider, "Lag phase duration").set_value(24.0).run()
+    assert not app.exception and factors("Time (h)") != before
+
+    before = factors("Glucose (mmol/L)")
+    widget(app.slider, "Glucose Monod constant").set_value(3.0).run()
+    assert factors("Glucose (mmol/L)") != before
+
+
+def test_setup_curves_reach_constants_above_the_preset():
+    app = open_form(OperatingMode.FEDBATCH)
+    widget(app.slider, "Ammonia IC100").set_value(30.0).run()
+    widget(app.slider, "Osmolality IC100").set_value(900.0).run()
+    widget(app.slider, "Glucose Monod constant").set_value(5.0).run()
+    assert not app.exception
+
+    cells = next(tab for tab in app.tabs if tab.label == "Growth and Inhibition")
+    specs = [json.loads(chart.proto.spec) for chart in cells.get("plotly_chart")]
+    by_axis = {spec["layout"]["xaxis"]["title"]["text"]: spec for spec in specs}
+
+    def reach(title):
+        x = by_axis[title]["data"][0]["x"]
+        # Plotly may send the values as a typed array.
+        if isinstance(x, dict):
+            x = np.frombuffer(base64.b64decode(x["bdata"]), dtype=x["dtype"])
+        return max(x)
+
+    assert reach("Ammonia Concentration (mmol/L)") >= 30
+    assert reach("Osmolality (mOsm)") >= 900
+    assert reach("Glucose (mmol/L)") >= 5
+
+
+def test_growth_equation_lists_the_active_factors():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def overview():
+        return next(e.value for e in app.latex if r"\mu &=" in e.value)
+
+    assert r"IF &= g_{Lac} \cdot g_{Amm} \cdot g_{Osm} \cdot g_{O_2} \cdot g_{CO_2}" in overview()
+    widget(app.selectbox, "Ammonia inhibition model").set_value("none").run()
+    assert "g_{Amm}" not in overview() and "g_{Lac}" in overview()
+    for name in ("Lactate", "Osmolality", "Oxygen", "Carbon dioxide"):
+        widget(app.selectbox, f"{name} inhibition model").set_value("none").run()
+    assert "IF &= 1" in overview()
 
 
 def test_every_input_has_hover_text():

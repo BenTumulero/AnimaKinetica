@@ -16,6 +16,7 @@ from animakinetica import (
 )
 from animakinetica.models.gas_controllers import cascade_order
 
+from views import curves
 from views.help import CHOICES, HELP
 
 STIRRED, FLASK, BAG, COLUMN, AIRLIFT = (
@@ -65,32 +66,88 @@ INHIBITION_FIELDS = [
 ]
 _INHIBITION_INPUTS = {field.path: field for field in INHIBITION_FIELDS}
 
-# Inhibition model -> (name shown, growth factor, the constants it uses).
-# The equations are those in models.kinetics.KineticModel.inhibition_factor.
+# Inhibition model -> (name shown, growth factor in LaTeX, the constants it uses).
+# The equations are those in models.kinetics.KineticModel.inhibition_factor;
+# @C, @IC50, @IC100 and @PHI stand for the inhibitor's symbols.
 INHIBITION_MODELS = {
-    "linear": ("Linear", "1 − C / IC100", ("IC100",)),
-    "exponential": ("Exponential", "exp(−C / IC50)", ("IC50",)),
-    "hyperbolic": ("Hyperbolic", "1 / (1 + C / IC50)", ("IC50",)),
-    "power_decay": ("Power decay", "(1 − C / IC100)^φ above 0, else 0",
+    "none": ("No inhibition", "1", ()),
+    "linear": ("Linear", r"1 - \frac{@C}{@IC100}", ("IC100",)),
+    "exponential": ("Exponential", r"\exp\left(-\frac{@C}{@IC50}\right)", ("IC50",)),
+    "hyperbolic": ("Hyperbolic", r"\frac{1}{1 + @C / @IC50}", ("IC50",)),
+    "power_decay": ("Power decay", r"\max\left(1 - \frac{@C}{@IC100},\ 0\right)^{@PHI}",
                     ("IC100", "phi_power_decay")),
 }
 
 # Parameter-name suffix -> (name shown, what C is, model without a selector).
 INHIBITORS = {
-    "Lac": ("Lactate", "C is the lactate concentration.", "power_decay"),
-    "Amm": ("Ammonia", "C is the ammonia concentration.", "power_decay"),
+    "Lac": ("Lactate", r"$C_{Lac}$ is the lactate concentration.", "power_decay"),
+    "Amm": ("Ammonia", r"$C_{Amm}$ is the ammonia concentration.", "power_decay"),
     "Osm": ("Osmolality",
-            "C is the distance from the reference osmolality, in either direction.",
+            r"$\Delta\Pi = |\Pi - \Pi_{ref}|$ is the distance of the osmolality $\Pi$ "
+            r"from the reference $\Pi_{ref}$, in either direction.",
             "linear"),
 }
 
-# Oxygen and CO2 always use these, and have no selector.
-FIXED_INHIBITION = [
-    ("Oxygen", "IC50^n / (IC50^n + (C − threshold)^n), and 1 below the threshold",
-     ("kinetics.IC50_O2", "kinetics.n_O2", "kinetics.C_O2_inh_min")),
-    ("Carbon dioxide", "1 − (C / IC100)^n",
-     ("kinetics.IC100_CO2", "kinetics.n_CO2")),
-]
+
+def _inhibition_equation(suffix: str, model: str) -> str:
+    """LaTeX for one inhibitor's growth factor under the chosen model."""
+    if suffix == "Osm":
+        # The model measures the concentration and both ICs from the reference.
+        symbols = {"@C": r"\Delta\Pi", "@IC50": r"(IC_{50,Osm} - \Pi_{ref})",
+                   "@IC100": r"(IC_{100,Osm} - \Pi_{ref})"}
+    else:
+        symbols = {"@C": f"C_{{{suffix}}}", "@IC50": f"IC_{{50,{suffix}}}",
+                   "@IC100": f"IC_{{100,{suffix}}}"}
+    symbols["@PHI"] = rf"\varphi_{{{suffix}}}"
+    equation = INHIBITION_MODELS[model][1]
+    for token, symbol in symbols.items():
+        equation = equation.replace(token, symbol)
+    return rf"g_{{{suffix}}} = {equation}"
+
+
+# Factor symbols in the order the growth equation lists them.
+SYMBOL = {"Lac": "g_{Lac}", "Amm": "g_{Amm}", "Osm": "g_{Osm}",
+          "O2": "g_{O_2}", "CO2": "g_{CO_2}"}
+
+# Monod constant -> LaTeX for that nutrient's factor.
+NUTRIENT_EQUATIONS = {
+    "kinetics.K_Glc": r"f_{Glc} = \frac{C_{Glc}}{K_{Glc} + C_{Glc}}",
+    "kinetics.K_Gln": r"f_{Gln} = \frac{C_{Gln}}{K_{Gln} + C_{Gln}}",
+    "kinetics.K_O2": r"f_{O_2} = \frac{C_{O_2}}{K_{O_2} + C_{O_2}}",
+}
+
+
+def _growth_equation(models: dict) -> str:
+    """The growth rate as a product of the factors that are switched on."""
+    active = [symbol for suffix, symbol in SYMBOL.items()
+              if models.get(f"inhibition_model_{suffix}") != "none"]
+    inhibition = r" \cdot ".join(active) if active else "1"
+    return (r"\begin{aligned}"
+            r"\mu &= \max\left(\mu_{max} \cdot NF \cdot IF - \lambda(t),\ 0\right),"
+            r"\qquad \mu_{max} = \frac{\ln 2}{t_d} \\"
+            r"NF &= f_{Glc} \cdot f_{Gln} \cdot f_{AA} \cdot f_{O_2} \\"
+            rf"IF &= {inhibition}"
+            r"\end{aligned}")
+
+
+# The lag deduction of models.kinetics.KineticModel.calculate_lag.
+LAG_EQUATION = (r"\lambda(t) = \left(1 - \frac{t}{t_{lag}}\right) "
+                r"\frac{q_0}{q_0 + e^{-\mu_{max} t}}\, \mu_{max}, \qquad "
+                r"q_0 = \frac{1}{e^{\mu_{max} t_{lag}} - 1}")
+
+# Oxygen and CO2 have one model each, which can be switched off:
+# suffix -> (name shown, model name, growth factor in LaTeX, inputs).
+ON_OFF_INHIBITION = {
+    "O2": ("Oxygen", "hill",
+           r"g_{O_2} = \frac{IC_{50,O_2}^{\,n}}{IC_{50,O_2}^{\,n} + "
+           r"\max(C_{O_2} - C_{thr},\ 0)^{n}}",
+           ("kinetics.IC50_O2", "kinetics.n_O2", "kinetics.C_O2_inh_min")),
+    "CO2": ("Carbon dioxide", "power",
+            r"g_{CO_2} = \max\left(1 - \left(\frac{C_{CO_2}}{IC_{100,CO_2}}\right)^{n},"
+            r"\ 0\right)",
+            ("kinetics.IC100_CO2", "kinetics.n_CO2")),
+}
+ON_OFF_NAMES = {"hill": "Hill", "power": "Power law", "none": "No inhibition"}
 BODY_FIELDS = [
     Field("cell_properties.cell_diameter", "Cell diameter", 5, 40),
     Field("cell_properties.cell_density", "Cell density", 1.0, 1.2),
@@ -220,6 +277,7 @@ PERFUSION_OPERATION = [
 
 _F, _P = FeedStrategy, PerfusionStrategy
 _RATE_BASED = (_F.CONSTANT, _F.EXPONENTIAL, _F.LINEAR)
+_TOXICITY_BASED = (_P.TOXICITY_BASED_STEP, _P.TOXICITY_BASED_PROPORTIONAL)
 _BASELINE_BASED = (_P.CONSTANT, _P.TOXICITY_BASED_STEP, _P.TOXICITY_BASED_PROPORTIONAL)
 
 # Values that only act with these strategies or operating modes.
@@ -360,6 +418,9 @@ FRACTIONS = [f"cell_properties.{name}_fraction"
 PREFIX = "set:"
 CUSTOM = "Custom"
 
+CELLS_TAB = "Growth and Inhibition"
+COMPOSITION_TAB = "Cell Composition and stoichiometry"
+FEED_TAB = "Fed-batch"
 REACTOR_TAB = "Reactor & operation"
 GAS_TAB = "Gas and pH"
 
@@ -372,18 +433,22 @@ def _value(params: SimulationParameters, path: str) -> Optional[float]:
     return float(parameter.value)
 
 
-def _model_inputs(suffix: str, model: str) -> list:
+def _model_inputs(suffix: str, model: str,
+                  perfusion: Optional[PerfusionStrategy]) -> list:
     """The inputs that one inhibitor needs under the chosen model.
 
-    Lactate and ammonia always keep their IC100: it stops the run and scales
-    the toxicity-based perfusion strategies whatever model is chosen.
-    Osmolality always keeps its reference, which every model measures from.
+    Lactate and ammonia also keep their IC100 when the model does not use it
+    but something else does: with any inhibition model it stops the run, and
+    the toxicity-based perfusion strategies scale with it. Every osmolality
+    model measures from the reference osmolality.
     """
     constants = list(INHIBITION_MODELS[model][2])
-    if suffix in ("Lac", "Amm") and "IC100" not in constants:
+    scaled = perfusion in _TOXICITY_BASED
+    if (suffix in ("Lac", "Amm") and "IC100" not in constants
+            and (model != "none" or scaled)):
         constants.append("IC100")
     paths = [f"kinetics.{constant}_{suffix}" for constant in constants]
-    if suffix == "Osm":
+    if suffix == "Osm" and model != "none":
         paths.append("kinetics.Osm_baseline_inhibition")
     return [_INHIBITION_INPUTS[path] for path in paths if path in _INHIBITION_INPUTS]
 
@@ -441,9 +506,9 @@ def _reset() -> None:
 
 def open_tabs(has_feed: bool, has_perfusion: bool) -> dict:
     """Create the tabs that the process needs, by name."""
-    names = ["Cells", REACTOR_TAB, GAS_TAB, "Medium"]
+    names = [CELLS_TAB, COMPOSITION_TAB, REACTOR_TAB, GAS_TAB, "Medium"]
     if has_feed:
-        names.append("Feed")
+        names.append(FEED_TAB)
     if has_perfusion:
         names.append("Perfusion")
     return dict(zip(names, st.tabs(names)))
@@ -466,6 +531,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
     models: dict = {}
     rows: list = []
     hints: list = []  # filled last, because they use values from other groups
+    plots: list = []  # filled last too: the curves need all the inputs
 
     def current(path: str) -> float:
         return changes.get(path, _value(defaults, path))
@@ -485,19 +551,19 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         return not (mode is OperatingMode.BATCH and path == "reactor.batch_init_fraction")
 
     def group(title: Optional[str], fields: list, scope: str,
-              on_change: Optional[Callable] = None) -> None:
+              on_change: Optional[Callable] = None, width: int = 2) -> None:
         shown = [f for f in fields if applies(f)]
         if not shown:
             return
         if title:
             st.markdown(f"**{title}**")
-        columns = st.columns(2)
+        columns = st.columns(width) if width > 1 else [st.container()]
         for index, field in enumerate(shown):
             default = _value(defaults, field.path)
             scale, unit = SHOWN_UNITS.get(
                 field.path, (1.0, defaults[field.path].unit or ""))
             default /= scale
-            with columns[index % 2]:
+            with columns[index % width]:
                 value = _input(field, default, unit, scale, scope, on_change)
                 if not math.isclose(value, default, rel_tol=1e-9, abs_tol=1e-15):
                     for path in (field.path, *field.linked):
@@ -511,35 +577,62 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         """Render the inhibition models and the inputs each one needs."""
         st.markdown("**Inhibition**")
         st.caption("Each inhibitor gives a growth factor between 1 (no inhibition) "
-                   "and 0 (growth stopped). The factors multiply with each other and "
-                   "with the nutrient factors.")
-        for suffix, (title, meaning, preset) in INHIBITORS.items():
+                   "and 0 (growth stopped).")
+
+        def select(suffix: str, title: str, names: list, preset: str,
+                   shown: Callable, help_text: str) -> str:
             argument = f"inhibition_model_{suffix}"
-            names = list(INHIBITION_MODELS)
-            chosen = st.columns(2)[0].selectbox(
+            chosen = st.selectbox(
                 f"{title} inhibition model", names, index=names.index(preset),
-                format_func=lambda name: INHIBITION_MODELS[name][0],
-                key=f"{PREFIX}{_generation('all')}:{scope}:{argument}",
-                on_change=_mark_custom, help=CHOICES["inhibition_model"])
+                format_func=shown, on_change=_mark_custom, help=help_text,
+                key=f"{PREFIX}{_generation('all')}:{scope}:{argument}")
             if chosen != preset:
                 models[argument] = chosen
                 rows.append({"Parameter": f"{title} inhibition model",
-                             "Preset": INHIBITION_MODELS[preset][0],
-                             "Now": INHIBITION_MODELS[chosen][0], "Unit": "-"})
-            st.caption(f"Growth factor = {INHIBITION_MODELS[chosen][1]}. {meaning}")
-            if suffix in ("Lac", "Amm") and "IC100" not in INHIBITION_MODELS[chosen][2]:
-                st.caption(f"The {title.lower()} IC100 below is not used by this "
-                           "model. It still stops the run when it is reached, and "
-                           "the toxicity-based perfusion strategies scale with it.")
-            group(None, _model_inputs(suffix, chosen), scope, _mark_custom)
-        for title, equation, paths in FIXED_INHIBITION:
-            st.markdown(f"**{title}**: one model, which cannot be changed.")
-            st.caption(f"Growth factor = {equation}. C is the dissolved "
-                       f"{title.lower()} concentration.")
-            group(None, [_INHIBITION_INPUTS[path] for path in paths], scope,
-                  _mark_custom)
+                             "Preset": shown(preset), "Now": shown(chosen), "Unit": "-"})
+            return chosen
 
-    with tabs["Cells"]:
+        for suffix, (title, meaning, preset) in INHIBITORS.items():
+            settings, curve = st.columns(2)
+            plots.append((curve.empty(), curves.inhibition_curve, suffix))
+            with settings:
+                chosen = select(suffix, title, list(INHIBITION_MODELS), preset,
+                                lambda name: INHIBITION_MODELS[name][0],
+                                CHOICES["inhibition_model"])
+                inputs = _model_inputs(suffix, chosen, perfusion)
+                if chosen == "none":
+                    text = f"{title} does not affect growth."
+                    if suffix in ("Lac", "Amm"):
+                        text += " It does not stop the run either."
+                        if inputs:
+                            text += (" The IC100 below only scales the toxicity-based "
+                                     "perfusion strategy.")
+                    st.caption(text)
+                else:
+                    st.latex(_inhibition_equation(suffix, chosen))
+                    st.caption(meaning)
+                    if suffix in ("Lac", "Amm") and "IC100" not in INHIBITION_MODELS[chosen][2]:
+                        st.caption(f"The {title.lower()} IC100 below is not used by this "
+                                   "model. It still stops the run when it is reached, and "
+                                   "the toxicity-based perfusion strategies scale with it.")
+                group(None, inputs, scope, _mark_custom, width=1)
+        for suffix, (title, model, equation, paths) in ON_OFF_INHIBITION.items():
+            settings, curve = st.columns(2)
+            plots.append((curve.empty(), curves.inhibition_curve, suffix))
+            with settings:
+                chosen = select(suffix, title, [model, "none"], model, ON_OFF_NAMES.get,
+                                CHOICES["inhibition_switch"])
+                if chosen == "none":
+                    st.caption(f"{title} does not inhibit growth.")
+                    continue
+                st.latex(equation)
+                st.caption(f"$C$ is the dissolved {title.lower()} concentration"
+                           + (r" and $C_{thr}$ the inhibition threshold." if suffix == "O2"
+                              else "."))
+                group(None, [_INHIBITION_INPUTS[path] for path in paths], scope,
+                      _mark_custom, width=1)
+
+    with tabs[CELLS_TAB]:
         st.session_state.setdefault("cell_preset", cell_set)
         st.columns(3)[0].selectbox(
             "Cell preset", [*presets, CUSTOM], key="cell_preset",
@@ -549,8 +642,36 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         st.caption(f"{start} the {cell_set} preset. Its reaction stoichiometry is "
                    "used as it is.")
         scope = f"{cell_set}:{_generation('cells')}"
-        group("Growth", GROWTH_FIELDS, scope, _mark_custom)
+        st.markdown("**Growth**")
+        # Filled at the end, when the inhibition models are known.
+        overview = st.container()
+        lag = "kinetics.t_lag"
+        group(None, [f for f in GROWTH_FIELDS
+                     if f.path not in curves.NUTRIENTS and f.path != lag],
+              scope, _mark_custom)
+        settings, curve = st.columns(2)
+        plots.append((curve.empty(), curves.lag_curve, lag))
+        with settings:
+            group(None, [f for f in GROWTH_FIELDS if f.path == lag], scope,
+                  _mark_custom, width=1)
+            st.caption("The curve is the growth rate with no nutrient limitation or "
+                       "inhibition: $\\mu_{max} - \\lambda(t)$.")
+        st.markdown("**Nutrient limitation**")
+        st.caption("Each nutrient gives a Monod factor between 0 and 1. $C$ is its "
+                   "concentration and $K$ the concentration that halves growth. The "
+                   "amino-acid factor $f_{AA}$ has a fixed $K$ of $10^{-6}$ mmol/L, "
+                   "so it only acts at depletion.")
+        for field in GROWTH_FIELDS:
+            if field.path in curves.NUTRIENTS:
+                settings, curve = st.columns(2)
+                plots.append((curve.empty(), curves.nutrient_curve, field.path))
+                with settings:
+                    st.latex(NUTRIENT_EQUATIONS[field.path])
+                    group(None, [field], scope, _mark_custom, width=1)
         inhibition(scope)
+    with tabs[COMPOSITION_TAB]:
+        st.caption(f"The cell preset on the {CELLS_TAB} tab sets these values and "
+                   "the reaction stoichiometry.")
         group("Size and composition", BODY_FIELDS, scope, _mark_custom)
         total = sum(changes.get(path, _value(defaults, path)) for path in FRACTIONS)
         if abs(total - 1) > 0.005:
@@ -567,8 +688,8 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         group("Gas supply and control", _gas_fields(reactor, controller), reactor_set)
     with tabs["Medium"]:
         group("Starting medium", MEDIUM, reactor_set)
-    if "Feed" in tabs:
-        with tabs["Feed"]:
+    if FEED_TAB in tabs:
+        with tabs[FEED_TAB]:
             group("Operation", FEED_OPERATION, reactor_set)
             group("Medium formulation", FEED_MEDIUM, reactor_set)
     if "Perfusion" in tabs:
@@ -581,6 +702,23 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
 
     for slot, path, value in hints:
         slot.caption(_hint(path, value, current, reactor, mode))
+    with overview:
+        st.latex(_growth_equation(models))
+        if current("kinetics.t_lag") > 0:
+            st.caption(r"The lag term $\lambda(t)$ acts while $t < t_{lag}$ and is 0 after:")
+            st.latex(LAG_EQUATION)
+        else:
+            st.caption(r"There is no lag phase, so $\lambda(t) = 0$.")
+        st.caption("$t_d$ is the doubling time. A factor switched off under "
+                   "Inhibition leaves the equation.")
+    try:
+        kinetics = curves.kinetic_model(defaults, changes, models)
+        for slot, draw, name in plots:
+            slot.plotly_chart(draw(kinetics, defaults, name), width="stretch",
+                              key=f"curve:{name}")
+    except (ValueError, ZeroDivisionError) as error:
+        for slot, _, _ in plots:
+            slot.caption(f"No curve for these values: {error}")
 
     with summary:
         left, right = st.columns([4, 1])

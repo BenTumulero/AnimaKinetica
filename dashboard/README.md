@@ -15,14 +15,19 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
   export as a zip file.
 - **Setup tab**: choose the reactor, operating mode, and duration under
   Reactor & operation, the gas control cascade and gas transfer model under
-  Gas and pH, and the strategies under Feed and Perfusion. Choosing a reactor sets its values to
+  Gas and pH, and the strategies under Fed-batch and Perfusion. Choosing a reactor sets its values to
   the defaults for that type; a rocking bag also asks for the bag size, which
   selects the kLa correlation. Only the parameters
   that act in that process are offered, with sliders for bounded values and
   derived numbers such as volumes and % air saturation. A table lists what
-  differs from the preset. The cell preset is chosen in the Cells tab; it
-  changes to "Custom" when a cell value is edited. The Cells tab also selects
-  the inhibition model for lactate, ammonia and osmolality: each selector shows
+  differs from the preset. The cell preset is chosen in the Growth and Inhibition tab; it
+  changes to "Custom" when a cell value is edited. The same tab selects
+  the inhibition model for lactate, ammonia and osmolality, or "No
+  inhibition", and can switch oxygen and CO2 inhibition off. Each
+  Monod constant and inhibitor has a response curve beside it that follows the
+  inputs without running a simulation. The growth-rate
+  equation and each factor are shown as LaTeX; a factor that is switched off
+  leaves the equation: each selector shows
   the growth-factor equation and offers only the constants that model uses. The limits of the form are not validated ranges. The
   package rejects physically impossible values.
 - **Reactor view**: a collapsible panel above the tabs draws the modelled reactor
@@ -44,7 +49,8 @@ The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 
 | Tab | Sub-tab | Content |
 |---|---|---|
-| Setup | Cells | Cell preset, growth, inhibition, size and composition |
+| Setup | Growth and Inhibition | Cell preset, growth, nutrient limitation, inhibition |
+| Setup | Cell Composition and stoichiometry | Cell size and composition |
 | | Reactor & operation | Reactor, operating mode, duration, schedule, vessel |
 | | Gas and pH | Gas control cascade, gas transfer model and values, gas supply, pH |
 | | Medium | Starting medium |

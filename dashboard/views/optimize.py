@@ -44,7 +44,7 @@ def _baseline(source: CellCultureSimulation) -> CellCultureSimulation:
             performance_mode=fast,
             **{f"inhibition_model_{name}":
                getattr(source.kinetic_model, f"inhibition_model_{name}")
-               for name in ("Lac", "Amm", "Osm")},
+               for name in ("Lac", "Amm", "Osm", "O2", "CO2")},
         )
         try:
             _quiet(simulation.run_simulation)

@@ -107,6 +107,9 @@ class KineticModel(ABC):
         Optional inhibition-model selectors. ``inhibition_model_Lac`` and
         ``inhibition_model_Amm`` default to ``"power_decay"``;
         ``inhibition_model_Osm`` defaults to ``"linear"``.
+        ``inhibition_model_O2`` is ``"hill"`` (default) and
+        ``inhibition_model_CO2`` is ``"power"`` (default). Every selector also
+        accepts ``"none"``: that compound then does not inhibit growth.
     """
     def __init__(
         self,
@@ -118,6 +121,8 @@ class KineticModel(ABC):
         self.inhibition_model_Lac = kwargs.get("inhibition_model_Lac", "power_decay")
         self.inhibition_model_Amm = kwargs.get("inhibition_model_Amm", "power_decay")
         self.inhibition_model_Osm = kwargs.get("inhibition_model_Osm", "linear")
+        self.inhibition_model_O2 = kwargs.get("inhibition_model_O2", "hill")
+        self.inhibition_model_CO2 = kwargs.get("inhibition_model_CO2", "power")
         self.stoichiometric_model = stoichiometric_model
         self._cache_parameters(params)
         self._validate_inhibition_parameters()
@@ -230,15 +235,15 @@ class KineticModel(ABC):
         Parameters
         ----------
         model : str
-            One of ``"linear"``, ``"exponential"``, ``"hyperbolic"``, or
-            ``"power_decay"``.
+            One of ``"linear"``, ``"exponential"``, ``"hyperbolic"``,
+            ``"power_decay"``, or ``"none"``.
 
         Raises
         ------
         ValueError
             If ``model`` is not supported.
         """
-        valid_models = ["linear", "exponential", "hyperbolic", "power_decay"]
+        valid_models = ["linear", "exponential", "hyperbolic", "power_decay", "none"]
         if model not in valid_models:
             raise ValueError(f"Invalid inhibition model: {model}. Valid options are: {valid_models}")
     
@@ -252,7 +257,14 @@ class KineticModel(ABC):
             power-decay exponent is absent from the kinetic parameters.
         """
         # Define required parameters for each inhibition model
+        for name, chosen, model in (("O2", self.inhibition_model_O2, "hill"),
+                                    ("CO2", self.inhibition_model_CO2, "power")):
+            if chosen not in (model, "none"):
+                raise ValueError(f"Invalid inhibition model for {name}: {chosen}. "
+                                 f"Valid options are: ['{model}', 'none']")
+
         model_requirements = {
+            "none": [],
             "linear": ["IC100"],
             "exponential": ["IC50"],
             "hyperbolic": ["IC50"],
@@ -375,7 +387,9 @@ class KineticModel(ABC):
         IC100 = kwargs.get("IC100", -1)
         phi_power_decay = kwargs.get("phi_power_decay", -1)
 
-        if inhibition_model == "linear":
+        if inhibition_model == "none":
+            return 1.0
+        elif inhibition_model == "linear":
             return 1 - conc / IC100 # Use IC100
         elif inhibition_model == "exponential":
             return np.exp(-conc / IC50) # Does not have an end point at 0.
@@ -458,6 +472,8 @@ class KineticModel(ABC):
         IF_O2 = self.IC50_O2_pow_n / (self.IC50_O2_pow_n + np.power(C_O2_inhibiting, self.n_O2))
         # Clamp IF_O2 to [0, 1] range
         IF_O2 = np.clip(IF_O2, 0.0, 1.0)
+        if self.inhibition_model_O2 == "none":
+            IF_O2 = 1.0
         
         # Handle negative C_CO2 values to avoid power calculation warnings
         # Negative CO2 is unphysical but can occur transiently in numerical integration
@@ -465,6 +481,8 @@ class KineticModel(ABC):
         IF_CO2 = 1 - (np.power(C_CO2_safe, self.n_CO2) / self.IC100_CO2_pow_n)
         # Clamp IF_CO2 to [0, 1] range
         IF_CO2 = np.clip(IF_CO2, 0.0, 1.0)
+        if self.inhibition_model_CO2 == "none":
+            IF_CO2 = 1.0
 
         
         IF_lactate = self.inhibition_factor(

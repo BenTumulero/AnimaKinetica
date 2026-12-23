@@ -335,8 +335,12 @@ class CellCultureSimulation:
             glucose_depletion_event, glutamine_depletion_event, AA_depletion_event,
             oxygen_depletion_event,
             pH_deviation_event, viscosity_limit_event, cell_minimum_event,
-            ammonia_IC100_event, lactate_IC100_event,
         ]
+        # A metabolite that does not inhibit growth has no IC100 ceiling.
+        if self.kinetic_model.inhibition_model_Amm != "none":
+            base_events.append(ammonia_IC100_event)
+        if self.kinetic_model.inhibition_model_Lac != "none":
+            base_events.append(lactate_IC100_event)
 
         phase_events: dict[str, list] = {}
         for phase_name, ode_system in self.ode_systems.items():

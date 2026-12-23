@@ -154,9 +154,9 @@ def _inhibition_curves(model: KineticModel, n_points: int):
         ("Ammonia", "C_Amm", "IF_ammonia", "ammonia", 4, model.IC100_Amm,
          selected_ic(model.inhibition_model_Amm, model.IC50_Amm, model.IC100_Amm)),
         ("O₂", "C_O2", "IF_O2", "oxygen", 6, 3 * model.IC50_O2,
-         ("IC50", model.IC50_O2)),
+         None if model.inhibition_model_O2 == "none" else ("IC50", model.IC50_O2)),
         ("CO₂", "C_CO2", "IF_CO2", "co2", None, model.IC100_CO2,
-         ("IC100", model.IC100_CO2)),
+         None if model.inhibition_model_CO2 == "none" else ("IC100", model.IC100_CO2)),
     ]
     for name, key, factor, color, state, highest, marker in entries:
         values = np.linspace(0.0, float(highest), n_points)
@@ -493,7 +493,10 @@ def plot_single_inhibition(
         ylabel = "O₂ Inhibition Factor"
         title = f"O₂ Inhibition Profile (Hypoxia, n={kinetic_model.n_O2})"
         color = COLORS['oxygen']
-        selected_ic_type, selected_ic_value = 'IC50', kinetic_model.IC50_O2
+        if kinetic_model.inhibition_model_O2 == "none":
+            title = "O₂ Inhibition Profile (no inhibition)"
+        else:
+            selected_ic_type, selected_ic_value = 'IC50', kinetic_model.IC50_O2
         
     elif inhibitor in ['co2', 'carbon dioxide']:
         if concentration_range is None:
@@ -511,7 +514,10 @@ def plot_single_inhibition(
         ylabel = "CO₂ Inhibition Factor"
         title = f"CO₂ Inhibition Profile (n={kinetic_model.n_CO2})"
         color = COLORS['co2']
-        selected_ic_type, selected_ic_value = 'IC100', kinetic_model.IC100_CO2
+        if kinetic_model.inhibition_model_CO2 == "none":
+            title = "CO₂ Inhibition Profile (no inhibition)"
+        else:
+            selected_ic_type, selected_ic_value = 'IC100', kinetic_model.IC100_CO2
         
     elif inhibitor == 'osmolality':
         Osm_baseline = kinetic_model.Osm_baseline_inhibition

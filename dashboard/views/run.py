@@ -184,7 +184,7 @@ def select_setup() -> tuple[Setup, dict]:
         reactor = BAG_SIZES[third.selectbox(
             "Bag size", list(BAG_SIZES),
             help=CHOICES["bag"])]
-    # The preset is chosen in the Cells tab.
+    # The preset is chosen in the growth and inhibition tab.
     cell_set = setup.base_preset(list(CELL_SETS))
 
     defaults = load_defaults(cell_set, reactor, mode.name)
@@ -212,7 +212,7 @@ def select_setup() -> tuple[Setup, dict]:
     )
     feed = perfusion = None
     if mode in FEED_MODES:
-        feed = tabs["Feed"].columns(2)[0].selectbox(
+        feed = tabs[setup.FEED_TAB].columns(2)[0].selectbox(
             "Feed strategy", list(FeedStrategy),
             index=list(FeedStrategy).index(FeedStrategy.EXPONENTIAL),
             format_func=_words, help=CHOICES["feed"],
