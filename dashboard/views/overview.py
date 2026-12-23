@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from sources.base import DashboardModel
+from views._ui import cell_masses
 
 # Primary KPI cards shown at the top of the Overview tab.
 # (key, display label, unit)
@@ -50,13 +51,19 @@ def _render_batch_overview(model: DashboardModel) -> None:
     """List phases, end state, and termination reason per batch."""
     if not model.batches:
         return
+    masses = cell_masses(getattr(model.simulation_data, "parameters", None))
     rows = []
     for batch in model.batches:
+        matter = {} if masses is None else {
+            "Final WCM (g/L)": round(batch.Xv_final * 1e9 * masses[0], 2),
+            "Final DCM (g/L)": round(batch.Xv_final * 1e9 * masses[1], 2),
+        }
         rows.append({
             "Batch": batch.batch_number,
             "Phases": batch.phases or "Not recorded",
             "Duration (h)": round(batch.t_end, 1),
-            "Final cell density (10⁶ cells/mL)": round(batch.Xv_final, 2),
+            "Final cell density (10⁹ cells/L)": round(batch.Xv_final, 2),
+            **matter,
             "Final volume (L)": round(batch.V_final, 1),
             "Ended by": batch.termination_reason,
         })

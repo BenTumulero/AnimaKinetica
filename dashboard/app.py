@@ -169,7 +169,7 @@ def main() -> None:
             changes, rows = pg_setup.render(
                 defaults, choice.mode, choice.cell_set, choice.gas_controller,
                 choice.feed, choice.perfusion, list(pg_run.CELL_SETS),
-                setup_tabs, summary)
+                str(choice.reactor), setup_tabs, summary)
         with st.sidebar:
             model = pg_run.render_run(choice, changes, len(rows))
 

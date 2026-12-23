@@ -212,3 +212,13 @@ def test_excess_rates_only_for_the_excess_model(run):
     figure = batch.plot_excess_kinetic_rates()
     assert "Excess" in {trace.name for trace in figure.data}
 
+def test_cell_concentration_hover_gives_wet_and_dry_matter(run):
+    data = run[1]
+    cell = data.parameters.cell_properties
+    campaign = next(f for f in data.plot_profiles() if f.layout.meta == "Cell density")
+    for figure in (data.plot_growth(batch_number=1), campaign):
+        trace = next(t for t in figure.data if t.customdata is not None)
+        wet, dry = np.asarray(trace.customdata, dtype=float)[0]
+        assert wet == pytest.approx(trace.y[0] * 1e9 * float(cell.wet_cell_mass))
+        assert dry == pytest.approx(wet * float(cell.dry_mass_fraction))
+        assert "WCM" in trace.hovertemplate and "DCM" in trace.hovertemplate

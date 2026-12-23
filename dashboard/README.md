@@ -13,9 +13,11 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
 - **New simulation**: set up the process in the Setup tab, select **Run
   simulation** in the sidebar, and download the Excel, parameter, and pickle
   export as a zip file.
-- **Setup tab**: choose the reactor, operating mode, duration, and feed and
-  perfusion strategies under Reactor & operation, and the gas control cascade
-  and gas transfer model under Gas and pH. Only the parameters
+- **Setup tab**: choose the reactor, operating mode, and duration under
+  Reactor & operation, the gas control cascade and gas transfer model under
+  Gas and pH, and the strategies under Feed and Perfusion. Choosing a reactor sets its values to
+  the defaults for that type; a rocking bag also asks for the bag size, which
+  selects the kLa correlation. Only the parameters
   that act in that process are offered, with sliders for bounded values and
   derived numbers such as volumes and % air saturation. A table lists what
   differs from the preset. The cell preset is chosen in the Cells tab; it
@@ -37,10 +39,10 @@ The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 | Tab | Sub-tab | Content |
 |---|---|---|
 | Setup | Cells | Cell preset, growth, inhibition, size and composition |
-| | Reactor & operation | Reactor, operating mode, duration, feed and perfusion strategy, vessel |
+| | Reactor & operation | Reactor, operating mode, duration, schedule, vessel |
 | | Gas and pH | Gas control cascade, gas transfer model and values, gas supply, pH |
-| | Medium | Starting medium and schedule |
-| | Feed, Perfusion | Feed and perfusion values, when the operating mode uses them |
+| | Medium | Starting medium |
+| | Feed, Perfusion | Strategy, operation, and medium formulation, when the operating mode uses them |
 | Overview | — | KPI cards, summary statistics table |
 | Single Batch | Cells and growth | Cell density, growth rate, nutrient and inhibition factors |
 | | Nutrients and metabolites | Concentrations with specific uptake, production, and gas-exchange rates |
@@ -55,6 +57,9 @@ The Overview, Single Batch, and Full Cultivation tabs separate single-batch
 | | Resource use | Cumulative medium, base, gas, and heat |
 | | Balances | Inlet, outlet, and net amount per compound |
 | | CHON closure | Interactive CHON closure computation |
+
+Cell concentrations are shown in 10⁹ cells/L, with the equivalent wet (WCM) and
+dry (DCM) cell matter in g/L.
 
 Shaded backgrounds in the Single Batch figures mark the cultivation phases.
 Dotted lines in the Full Cultivation figures mark batch ends.

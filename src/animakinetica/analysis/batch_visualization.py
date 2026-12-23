@@ -23,6 +23,7 @@ import plotly.graph_objects as go
 from typing import Optional, Dict, Union, TYPE_CHECKING
 
 from animakinetica.analysis._plot_style import (
+    add_cell_mass_hover,
     COLORS,
     add_note,
     add_panel,
@@ -71,7 +72,8 @@ def _add_cell_density(fig: go.Figure, index: int, cols: int, source, batch) -> N
     limit = _limit_if_near(None if limit is None else limit / 1e9, density)
     add_panel(fig, index, cols, batch.t_points,
               [("Viable cells", density, COLORS["cells"])],
-              "10⁶ cells/mL", reference=("Viscosity limit", limit))
+              "10⁹ cells/L", reference=("Viscosity limit", limit))
+    add_cell_mass_hover(fig, source)
 
 
 def _add_concentrations(fig: go.Figure, first: int, cols: int, batch) -> None:

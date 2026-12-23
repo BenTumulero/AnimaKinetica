@@ -78,7 +78,7 @@ class PickleSource:
                 BatchView(
                     batch_number=batch.batch_number,
                     t_end=batch.t_end,
-                    Xv_final=batch.Xv_final / 1e9,  # cells/L to 10^6 cells/mL
+                    Xv_final=batch.Xv_final / 1e9,  # cells/L to 10^9 cells/L
                     V_final=batch.V_final,
                     termination_reason=batch.termination_reason,
                     phases=self._describe_phases(batch),

@@ -44,6 +44,7 @@ import plotly.graph_objects as go
 from typing import Optional, Dict, Union, List, TYPE_CHECKING
 
 from animakinetica.analysis._plot_style import (
+    add_cell_mass_hover,
     BATCH_BOUNDARY_KEY,
     COLORS,
     add_batch_boundaries,
@@ -622,7 +623,7 @@ def plot_simulation_profiles(
 
     # (name, unit, values per batch, color, smallest axis span, start at zero)
     configs = [
-        ("Cell density", "10⁶ cells/mL", lambda b: state(0)(b) / 1e9, "cells", 0, True),
+        ("Cell density", "10⁹ cells/L", lambda b: state(0)(b) / 1e9, "cells", 0, True),
         ("Glucose", "mmol/L", state(1), "glucose", 0, True),
         ("Glutamine", "mmol/L", state(2), "glutamine", 0, True),
         ("Lactate", "mmol/L", state(3), "lactate", 0, True),
@@ -659,6 +660,8 @@ def plot_simulation_profiles(
         add_panel(fig, 0, 1, np.asarray(times), [(name, values, COLORS[color])], unit,
                   min_span=min_span, zero_floor=zero_floor,
                   fmt=".2f" if name == "pH" else ".4g")
+        if name == "Cell density":
+            add_cell_mass_hover(fig, sim_data)
         figures.append(_finish_campaign(fig, name, sim_data, ends, layout_kwargs))
 
     return figures

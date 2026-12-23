@@ -287,7 +287,7 @@ class ParameterIO:
             raise FileNotFoundError(f"Parameter file not found: {filepath}")
         
         try:
-            with open(filepath, 'r') as f:
+            with open(filepath, 'r', encoding='utf-8') as f:
                 return yaml.safe_load(f)
         except yaml.YAMLError as e:
             raise ParameterValidationError(f"Error parsing YAML file: {e}")

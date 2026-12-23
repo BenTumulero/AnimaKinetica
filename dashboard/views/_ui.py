@@ -59,3 +59,11 @@ def batch_selector(model: DashboardModel, key_prefix: str = "batch") -> int:
         key=f"{key_prefix}_selector",
         format_func=lambda n: f"Batch {n}",
     )
+
+
+def cell_masses(parameters) -> tuple[float, float] | None:
+    """Return wet and dry mass per cell (g), or None without parameters."""
+    if parameters is None:
+        return None
+    wet = float(parameters["cell_properties.wet_cell_mass"])
+    return wet, wet * float(parameters["cell_properties.dry_mass_fraction"])

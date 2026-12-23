@@ -44,7 +44,7 @@ def test_changed_value_reaches_the_model_and_marks_old_results():
     widget(app.button, "Run simulation").click().run()
     before = widget(app.metric, "Space-time yield").value
 
-    widget(app.slider, "Doubling time").set_value(36.0).run()
+    widget(app.slider, "Maximum doubling time").set_value(36.0).run()
     assert any("settings changed" in w.value for w in app.warning)
 
     widget(app.button, "Run simulation").click().run()
@@ -75,9 +75,8 @@ def test_optimization_runs_in_every_mode(mode):
 
 
 REACTOR_TYPES = {
-    "Bubble column, 2000 L": "bubble_column", "Airlift, 2000 L": "airlift",
-    "Rocking bag, 10 L": "rocking_bag", "Rocking bag, 50 L": "rocking_bag",
-    "Shake flask, 250 mL": "shake_flask",
+    "Bubble column": "bubble_column", "Airlift": "airlift",
+    "Rocking bag": "rocking_bag", "Shake flask": "shake_flask",
 }
 REACTOR_LABELS = list(REACTOR_TYPES)
 
@@ -107,13 +106,13 @@ def test_every_reactor_and_gas_control_runs(reactor):
 
 def test_changes_are_counted_and_reset():
     app = open_form(OperatingMode.FEDBATCH)
-    preset = widget(app.slider, "Doubling time").value
-    widget(app.slider, "Doubling time").set_value(36.0).run()
+    preset = widget(app.slider, "Maximum doubling time").value
+    widget(app.slider, "Maximum doubling time").set_value(36.0).run()
     widget(app.slider, "Glucose (").set_value(30.0).run()
     assert any("2 parameters changed" in m.value for m in app.markdown)
     widget(app.button, "Reset all").click().run()
     assert any("0 parameters changed" in m.value for m in app.markdown)
-    assert widget(app.slider, "Doubling time").value == preset
+    assert widget(app.slider, "Maximum doubling time").value == preset
 
 
 def labels(app):
@@ -141,17 +140,47 @@ def test_inputs_follow_the_strategy_and_gas_cascade():
     assert float(parameters["reactor.N_min"]) == float(parameters["reactor.N_max"]) == 80
 
 
+def test_reactor_and_bag_size_set_the_starting_values():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def volume():
+        assert not app.exception and not app.error
+        assert any("0 parameters changed" in m.value for m in app.markdown)
+        return widget(app.number_input, "Reactor volume").value
+
+    assert not any(char.isdigit() for name in widget(app.selectbox, "Reactor").options
+                   for char in name)
+    for reactor, expected in [("Shake flask", 0.25), ("Bubble column", 2500),
+                              ("Rocking bag", 10), ("Airlift", 2500), ("Stirred tank", 2500)]:
+        widget(app.selectbox, "Reactor").set_value(reactor).run()
+        assert volume() == expected
+        assert ("Bag size" in [w.label for w in app.selectbox]) == (reactor == "Rocking bag")
+
+    widget(app.selectbox, "Reactor").set_value("Rocking bag").run()
+    widget(app.selectbox, "Bag size").set_value("50 L").run()
+    assert volume() == 50
+    widget(app.button, "Run simulation").click().run()
+    parameters = app.session_state["run_result"][1].simulation_object.parameters
+    assert float(parameters["gas_transfer.kla_coefficient"]) == 0.0012
+
+
 def test_choices_sit_in_their_tabs():
     app = open_form(OperatingMode.CONTINUOUS_PERFUSION)
     tabs = {tab.label: tab for tab in app.tabs}
     assert {w.label for w in tabs["Reactor & operation"].selectbox} == {
-        "Reactor", "Operating mode", "Duration", "Feed strategy", "Perfusion strategy"}
+        "Reactor", "Operating mode", "Duration"}
+    schedule = {"Maximum culture age", "Yearly uptime"}
+    assert schedule <= {w.label.split(" (")[0] for w in tabs["Reactor & operation"].slider}
+    assert not schedule & {w.label.split(" (")[0] for w in tabs["Medium"].slider}
+    for name in ("Feed", "Perfusion"):
+        assert [w.label for w in tabs[name].selectbox] == [f"{name} strategy"]
+        assert {"**Operation**", "**Medium formulation**"} <= {
+            m.value for m in tabs[name].markdown}
     assert {w.label for w in tabs["Gas and pH"].selectbox} == {
         "Gas control cascade", "Gas transfer model"}
-    assert {"Feed", "Perfusion"} <= set(tabs)
 
     # A mode that the new reactor does not support falls back to fed-batch.
-    widget(app.selectbox, "Reactor").set_value("Shake flask, 250 mL").run()
+    widget(app.selectbox, "Reactor").set_value("Shake flask").run()
     assert not app.exception
     assert widget(app.selectbox, "Operating mode").value is OperatingMode.FEDBATCH
     assert "Perfusion" not in {tab.label for tab in app.tabs}
@@ -159,7 +188,7 @@ def test_choices_sit_in_their_tabs():
     # A mode that it does support is kept.
     widget(app.selectbox, "Operating mode").set_value(OperatingMode.BATCH).run()
     assert "Feed" not in {tab.label for tab in app.tabs}
-    widget(app.selectbox, "Reactor").set_value("Airlift, 2000 L").run()
+    widget(app.selectbox, "Reactor").set_value("Airlift").run()
     assert widget(app.selectbox, "Operating mode").value is OperatingMode.BATCH
     transfer = {w.label.split(" (")[0]
                 for tab in app.tabs if tab.label == "Gas and pH"
@@ -175,12 +204,49 @@ def test_derived_numbers_follow_the_inputs():
         return " | ".join(c.value for c in app.caption)
 
     assert "4.76 % of air saturation" in captions()
+    assert "0.00381 % of air saturation" in captions()  # Monod constant
+    assert "105 % of air saturation" in captions()  # IC50
+    assert "Dry cell mass" in captions()
+    assert widget(app.number_input, "Wet cell mass").label == "Wet cell mass (pg)"
     assert "Maximum culture volume: 2,000 L" in captions()
     assert "Initial volume: 600 L" in captions()
     widget(app.number_input, "Reactor volume").set_value(1000.0).run()
     widget(app.slider, "Dissolved oxygen setpoint").set_value(0.105).run()
     assert "Maximum culture volume: 800 L" in captions()
     assert "50 % of air saturation" in captions()
+
+
+def test_cell_concentrations_are_in_billions_per_litre_with_cell_matter():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def captions():
+        return " | ".join(c.value for c in app.caption)
+
+    inoculum = widget(app.number_input, "Inoculum concentration")
+    assert inoculum.value == pytest.approx(0.6) and "10⁹ cells/L" in inoculum.label
+    inoculum.set_value(2.0).run()
+    # Wet mass and dry fraction sit further down; the numbers must still follow.
+    widget(app.number_input, "Wet cell mass").set_value(4000.0).run()
+    widget(app.slider, "Dry mass fraction").set_value(0.25).run()
+    assert "8 g/L WCM, 2 g/L DCM" in captions()
+    assert "Dry cell mass: 1,000 pg" in captions()
+
+    widget(app.button, "Run simulation").click().run()
+    assert not app.exception and not app.error
+    model = app.session_state["run_result"][1]
+    assert float(model.simulation_object.parameters["initial_conditions.X_inoc"]) == 2e9
+    assert float(model.simulation_object.parameters["cell_properties.wet_cell_mass"]
+                 ) == pytest.approx(4e-9)
+    row = next(d.value for d in app.dataframe if "Final WCM (g/L)" in d.value).iloc[0]
+    assert row["Final WCM (g/L)"] == pytest.approx(
+        4 * row["Final cell density (10⁹ cells/L)"], abs=0.03)
+    assert row["Final DCM (g/L)"] == pytest.approx(row["Final WCM (g/L)"] / 4, abs=0.01)
+    table = next(d.value for d in app.dataframe
+                 if "Final Cell Density (g/L WCM)" in d.value).iloc[0]
+    assert table["Final Cell Density (g/L WCM)"] == pytest.approx(
+        4 * table["Final Cell Density (10^9 cells/L)"])
+    assert table["Final Cell Density (g/L DCM)"] == pytest.approx(
+        table["Final Cell Density (g/L WCM)"] / 4)
 
 
 def test_cell_preset_sets_the_values_and_turns_custom_on_edit():
@@ -190,7 +256,7 @@ def test_cell_preset_sets_the_values_and_turns_custom_on_edit():
         return widget(app.selectbox, "Cell preset")
 
     def doubling():
-        return widget(app.slider, "Doubling time")
+        return widget(app.slider, "Maximum doubling time")
 
     gfi = doubling().value
     preset().set_value("Humbird (wild type)").run()

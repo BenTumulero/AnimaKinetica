@@ -253,6 +253,24 @@ def add_panel(
             )})
 
 
+def add_cell_mass_hover(fig: go.Figure, source: Any) -> None:
+    """Add wet and dry cell matter [g/L] to the hover of the last trace.
+
+    The trace must hold a cell concentration in 10⁹ cells/L. Nothing changes
+    when the source carries no parameters.
+    """
+    wet = get_parameter_float(source, "cell_properties.wet_cell_mass")
+    dry_fraction = get_parameter_float(source, "cell_properties.dry_mass_fraction")
+    if wet is None or dry_fraction is None:
+        return
+    trace = fig.data[-1]
+    wet_matter = np.asarray(trace.y, dtype=float) * 1e9 * wet
+    trace.customdata = np.column_stack([wet_matter, wet_matter * dry_fraction])
+    trace.hovertemplate = (
+        f"{trace.name}: %{{y:.3g}} ×10⁹ cells/L<br>"
+        "%{customdata[0]:.3g} g/L WCM, %{customdata[1]:.3g} g/L DCM<extra></extra>")
+
+
 def _legend_id(index: int, row: int) -> str:
     number = 10 * index + row + 1
     return "legend" if number == 1 else f"legend{number}"

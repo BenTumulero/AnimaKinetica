@@ -59,12 +59,16 @@ CELL_SETS = {
 
 # Display label -> bundled reactor file; the stirred tank is in the base set.
 REACTORS = {
-    "Stirred tank, 2000 L": None,
-    "Bubble column, 2000 L": "reactors/bubble_column",
-    "Airlift, 2000 L": "reactors/airlift",
-    "Rocking bag, 10 L": "reactors/rocking_bag_10L",
-    "Rocking bag, 50 L": "reactors/rocking_bag_50L",
-    "Shake flask, 250 mL": "reactors/shake_flask",
+    "Stirred tank": None,
+    "Bubble column": "reactors/bubble_column",
+    "Airlift": "reactors/airlift",
+    "Rocking bag": "reactors/rocking_bag_10L",
+    "Shake flask": "reactors/shake_flask",
+}
+# The two bags have their own kLa correlation, which the form does not show.
+BAG_SIZES = {
+    "10 L": "reactors/rocking_bag_10L",
+    "50 L": "reactors/rocking_bag_50L",
 }
 FLASK_MODES = [OperatingMode.BATCH, OperatingMode.FEDBATCH,
                OperatingMode.BATCH_WITH_STARTUP_FEDBATCH]
@@ -116,7 +120,7 @@ class Setup(NamedTuple):
     """The main choices, which decide what else can be set."""
 
     mode: OperatingMode
-    reactor: str
+    reactor: Optional[str]  # bundled reactor file
     cell_set: str
     gas_controller: GasController
     gas_model: str
@@ -126,15 +130,16 @@ class Setup(NamedTuple):
 
 
 @st.cache_resource(show_spinner=False)
-def load_defaults(cell_set: str, reactor: str, mode_name: str) -> SimulationParameters:
-    """Load the bundled parameters for a cell set, reactor, and operating mode.
+def load_defaults(cell_set: str, reactor: Optional[str],
+                  mode_name: str) -> SimulationParameters:
+    """Load the bundled parameters for a cell set, reactor file, and operating mode.
 
     The object is shared between reruns: read it, never change it.
     """
     mode = OperatingMode[mode_name]
     files = ["base_parameters", *CELL_SETS[cell_set]]
-    if REACTORS[reactor]:
-        files.append(REACTORS[reactor])
+    if reactor:
+        files.append(reactor)
     if mode in FEED_MODES:
         files.append("operating_modes/fed_batch")
     if mode in PERFUSION_MODES:
@@ -156,8 +161,8 @@ def select_setup() -> tuple[Setup, dict]:
     # The operating mode decides which tabs exist, and is itself chosen inside
     # a tab. Its value is therefore read before the tabs are made.
     state = st.session_state
-    reactor = state.setdefault("reactor", next(iter(REACTORS)))
-    flask = REACTORS[reactor] == "reactors/shake_flask"
+    reactor = REACTORS[state.setdefault("reactor", next(iter(REACTORS)))]
+    flask = reactor == "reactors/shake_flask"
     modes = FLASK_MODES if flask else list(OperatingMode)
     mode = state.get("operating_mode")
     if mode not in modes:
@@ -173,6 +178,12 @@ def select_setup() -> tuple[Setup, dict]:
         "Operating mode", modes, key="operating_mode",
         format_func=lambda m: m.value.replace("-", " ").capitalize(),
     )
+    horizon = third.selectbox("Duration", list(HORIZONS))
+    if reactor in BAG_SIZES.values():
+        reactor = BAG_SIZES[third.selectbox(
+            "Bag size", list(BAG_SIZES),
+            help="Sets the starting values and the kLa correlation, which was "
+                 "measured in a bag of this size.")]
     # The preset is chosen in the Cells tab.
     cell_set = setup.base_preset(list(CELL_SETS))
 
@@ -199,16 +210,15 @@ def select_setup() -> tuple[Setup, dict]:
         "Gas transfer model", models, index=models.index(models[1] if plug else models[0]),
         key=f"gas_model:{reactor_type}",
     )
-    horizon = third.selectbox("Duration", list(HORIZONS))
     feed = perfusion = None
     if mode in FEED_MODES:
-        feed = first.selectbox(
+        feed = tabs["Feed"].columns(2)[0].selectbox(
             "Feed strategy", list(FeedStrategy),
             index=list(FeedStrategy).index(FeedStrategy.EXPONENTIAL),
             format_func=_words,
         )
     if mode in PERFUSION_MODES:
-        perfusion = second.selectbox(
+        perfusion = tabs["Perfusion"].columns(2)[0].selectbox(
             "Perfusion strategy", list(PerfusionStrategy), format_func=_words)
     choice = Setup(mode, reactor, cell_set, gas_controller, gas_model, feed,
                    perfusion, horizon)

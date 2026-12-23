@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import streamlit as st
 
-from views._ui import render_figure
+from views._ui import cell_masses, render_figure
 from sources.base import DashboardModel
 
 # Cultivation-summary columns drawn as bars in the batch comparison.
 COMPARISON_METRICS = [
     "Cultivation Time (h)",
-    "Final Cell Density (10^6 cells/mL)",
+    "Final Cell Density (10^9 cells/L)",
     "Cells Harvested (kg)",
     "Harvest Volume (L)",
     "Total Medium Use (L)",
@@ -57,6 +57,16 @@ def render_batch_comparison(model: DashboardModel) -> None:
     if table is None or len(table) == 0:
         st.info("Cultivation summary not found in this result.", icon="ℹ️")
         return
+
+    # The package export names the same number per 10^6 cells/mL.
+    table = table.rename(columns={
+        "Final Cell Density (10^6 cells/mL)": "Final Cell Density (10^9 cells/L)",
+        "Final Cell Density (g/L)": "Final Cell Density (g/L DCM)"})
+    masses = cell_masses(getattr(data, "parameters", None))
+    if masses is not None and "Final Cell Density (g/L DCM)" in table.columns:
+        table.insert(table.columns.get_loc("Final Cell Density (g/L DCM)"),
+                     "Final Cell Density (g/L WCM)",
+                     table["Final Cell Density (10^9 cells/L)"].astype(float) * 1e9 * masses[0])
 
     metrics = [m for m in COMPARISON_METRICS if m in table.columns]
     if len(table) > 1 and metrics and "Batch No." in table.columns:

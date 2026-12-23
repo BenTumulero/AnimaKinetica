@@ -56,7 +56,7 @@ class BatchView:
 
     batch_number: int
     t_end: float
-    Xv_final: float  # 10^6 cells/mL
+    Xv_final: float  # 10^9 cells/L
     V_final: float   # L
     termination_reason: str = "Unknown"
     phases: str = ""                    # e.g. "Batch 0–97 h, Fed-batch 97–144 h"

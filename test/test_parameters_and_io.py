@@ -31,6 +31,22 @@ def test_bundled_file_loads_on_top_of_base(path):
     SimulationParameters.load_parameters(["base_parameters", name])
 
 
+def test_units_are_read_as_utf8_whatever_the_system_encoding(monkeypatch):
+    """Windows reads text files as cp1252 unless told otherwise."""
+    real_open = open
+
+    def windows_open(file, mode="r", *args, **kwargs):
+        if "b" not in mode and not args:
+            kwargs.setdefault("encoding", "cp1252")
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", windows_open)
+    params = SimulationParameters.load_parameters(
+        ["base_parameters", "cell_properties/cell_GFI"])
+    assert params["cell_properties.cell_density"].unit == "g/cm³"
+    assert params["cell_properties.cell_diameter"].unit == "µm"
+
+
 def test_unknown_parameter_set_raises():
     with pytest.raises(FileNotFoundError):
         SimulationParameters.load_parameters("no_such_parameter_set")
