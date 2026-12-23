@@ -485,6 +485,11 @@ class ODESystem(ABC):
         self._dC_H_dt_from_buffer_log.append(self.pH_controller.dC_H_dt_from_buffer)
         self._dC_H_dt_from_Amm_log.append(self.pH_controller.dC_H_dt_from_Amm)
     
+    @property
+    def has_logged_values(self) -> bool:
+        """Whether any RHS evaluation was logged since the last reset."""
+        return bool(self._t_log)
+
     def finalize_logging(self, t_solution: np.ndarray):
         """Interpolate logged values to match solution timepoints.
         

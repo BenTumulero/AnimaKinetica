@@ -165,14 +165,13 @@ def main() -> None:
     if source_kind == "run":
         # The inputs are read first, so that the run button sees their values.
         with tabs["Setup"]:
-            summary = st.container()
             choice, setup_tabs = pg_run.select_setup()
             defaults = pg_run.load_defaults(
                 choice.cell_set, choice.reactor, choice.mode.name)
             changes, models, rows = pg_setup.render(
                 defaults, choice.mode, choice.cell_set, choice.gas_controller,
                 choice.feed, choice.perfusion, list(pg_run.CELL_SETS),
-                str(choice.reactor), setup_tabs, summary)
+                str(choice.reactor), setup_tabs)
         parameters, problem = pg_run.build_parameters(choice, changes)
         with st.sidebar:
             model = pg_run.render_run(choice, changes, models, len(rows),

@@ -517,12 +517,12 @@ def open_tabs(has_feed: bool, has_perfusion: bool) -> dict:
 def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
            controller: GasController, feed: Optional[FeedStrategy],
            perfusion: Optional[PerfusionStrategy], presets: list,
-           reactor_set: str, tabs: dict, summary) -> tuple[dict, dict, list]:
+           reactor_set: str, tabs: dict) -> tuple[dict, dict, list]:
     """Render the inputs that apply to the chosen process.
 
     ``reactor_set`` names the reactor preset, so that another preset gives fresh
-    inputs. ``tabs`` comes from :func:`open_tabs`, and ``summary`` is the container
-    for the list of changes. Returns the changed values by parameter path, the
+    inputs. ``tabs`` comes from :func:`open_tabs`. The list of changes is drawn
+    where this is called, below those tabs. Returns the changed values by parameter path, the
     chosen inhibition models as keyword arguments for the simulation, and one
     table row per changed input.
     """
@@ -720,11 +720,12 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         for slot, _, _ in plots:
             slot.caption(f"No curve for these values: {error}")
 
-    with summary:
-        left, right = st.columns([4, 1])
-        noun = "parameter" if len(rows) == 1 else "parameters"
-        left.markdown(f"**{len(rows)} {noun} changed from the preset**")
-        right.button("Reset all", on_click=_reset, disabled=not rows)
-        if rows:
-            st.dataframe(rows, width="stretch", hide_index=True)
+    # Below the input tabs, so that the list does not push the inputs down.
+    st.divider()
+    left, right = st.columns([4, 1])
+    noun = "parameter" if len(rows) == 1 else "parameters"
+    left.markdown(f"**{len(rows)} {noun} changed from the preset**")
+    right.button("Reset all", on_click=_reset, disabled=not rows)
+    if rows:
+        st.dataframe(rows, width="stretch", hide_index=True)
     return changes, models, rows

@@ -1059,6 +1059,8 @@ class CellCultureSimulation:
             Pre-built terminal events. This argument is required.
         is_final_phase : bool, default=True
             Whether to record terminal reactor emptying as an external output.
+            A phase that uses up ``t_limit`` is always final, because no time is
+            left for a following phase.
         include_initial_charge : bool, default=False
             Whether to record the initial state as an external input.
 
@@ -1104,9 +1106,17 @@ class CellCultureSimulation:
         # Determine simulation stop time and termination reason
         t_end, termination_reason = self._determine_termination(sol, event_functions)
 
+        # The solver does not evaluate the RHS when there is no time to integrate.
+        # Evaluate it once so that every trace has a value at every time point.
+        if not self.active_ODE.has_logged_values:
+            self.active_ODE.rhs(sol.t[0], sol.y[:, 0], self.parameters)
+
         # Finalize logging: interpolate all logged values to solution timepoints
         self.active_ODE.finalize_logging(sol.t)
-        
+
+        # The reactor is emptied after the phase that reaches the time limit.
+        if t_limit is not None and sol.t[-1] >= t_limit:
+            is_final_phase = True
 
         # Create and store batch data object
         batch_data = self._build_batch_data(
@@ -1216,6 +1226,8 @@ class CellCultureSimulation:
             # Subtract time spent in this phase from total limit time
             if t_limit is not None:
                 t_limit -= phase_data.t_end
+                if t_limit <= 0:  # No time left for the next phase
+                    break
 
         return accumulator
 
