@@ -357,7 +357,7 @@ gas_transfer:
     unit: "-"
     # well_mixed: the gas has its outlet composition at every height.
     # plug_flow: the mole fraction in the rising bubbles changes with height
-    # (stirred tank only). Liquid well mixed, kLa and pressure constant in both.
+    # (stirred tank, bubble column, airlift). Liquid well mixed, kLa and pressure constant in both.
     # Ignored when gas_balance is 0.
   gas_balance:
     name: "Gas Balance"

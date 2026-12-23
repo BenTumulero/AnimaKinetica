@@ -1,6 +1,6 @@
 # AnimaKinetica
 
-AnimaKinetica is a Python framework for mechanistic simulation of animal-cell-culture processes in stirred-tank bioreactors. It models viable-cell growth, substrate uptake, lactate and ammonia formation, stoichiometric closure, gas transfer, pH control, feed and perfusion control, repeated cultivations, and process-level key performance indicators (KPIs).
+AnimaKinetica is a Python framework for mechanistic simulation of animal-cell-culture processes in stirred-tank, bubble-column, airlift, rocking-bag and shake-flask bioreactors. It models viable-cell growth, substrate uptake, lactate and ammonia formation, stoichiometric closure, gas transfer, pH control, feed and perfusion control, repeated cultivations, and process-level key performance indicators (KPIs).
 
 The package is intended for bioprocess engineers and researchers who need reproducible, YAML-configured simulations of batch, fed-batch, chemostat, and perfusion operations.
 
@@ -236,11 +236,12 @@ The oxygen controller calculates the oxygen-transfer rate needed for the dissolv
 | `CASCADE_XO2_N_FG` | O2 fraction, stirring, gas flow | stirred tank |
 | `CASCADE_FG_XO2`, `CASCADE_XO2_FG` | fixed stirring | stirred tank |
 | `CASCADE_ROCK_ANGLE_XO2` (default) | rocking rate, angle, O2 fraction | rocking bag |
+| `CASCADE_FG_XO2` (default), `CASCADE_XO2_FG` | gas flow and O2 fraction | bubble column, airlift |
 | `FIXED` | nothing controlled | all; the only choice for a shake flask |
 
 #### Reactor types
 
-`reactor.type` is `stirred_tank` (default), `shake_flask` or `rocking_bag`. Load a file from `parameter_sets/reactors` after `base_parameters`:
+`reactor.type` is `stirred_tank` (default), `shake_flask`, `rocking_bag`, `bubble_column` or `airlift`. Load a file from `parameter_sets/reactors` after `base_parameters`:
 
 ```python
 params = SimulationParameters.load_parameters([
@@ -256,6 +257,8 @@ sim = CellCultureSimulation(parameters=params)
 | `shake_flask` | Meier et al. (2016), with the closure in series | batch and fed-batch, below 450 rpm |
 | `rocking_bag_10L` | power law ([Frontiers 2025](https://doi.org/10.3389/fbioe.2025.1688774)) | 3 to 5 L, 17 to 31 rpm, 4 to 10 degrees |
 | `rocking_bag_50L` | power law (same source) | 15 to 25 L, same rates and angles |
+| `bubble_column` | bubble size model, `kLa = k_L 6 holdup / d_b` | bubbly flow, gas velocity below about 0.04 m/s |
+| `airlift` | bubble size model with liquid circulation (Chisti et al.) | same, gas fully disengaging at the top |
 
 Check before relying on results:
 
@@ -267,7 +270,7 @@ Check before relying on results:
 
 The gas phase is treated as well mixed, so O2 and CO2 transfer are limited by what the gas flow can carry, and the CO2 fraction is at most `1 - y_O2`. This applies to all reactor types. Setting `gas_transfer.gas_balance` to 0 uses the assumption that the gas keeps its inlet composition; a shake flask always uses the balance.
 
-`gas_transfer.gas_phase` selects the gas composition used in the balance. With `well_mixed` (default) the gas has its outlet composition everywhere. With `plug_flow` (stirred tank only) the mole fraction in the bubbles changes with height, which transfers more when the gas flow is limiting: `kla_eff = s * (1 - exp(-kla / s))`, where `s` is the capacity of the gas flow. Both assume a well-mixed liquid and a kLa and pressure that do not vary with height.
+`gas_transfer.gas_phase` selects the gas composition used in the balance. With `well_mixed` (default) the gas has its outlet composition everywhere. With `plug_flow` (stirred tank, bubble column, airlift; the default in the last two) the mole fraction in the bubbles changes with height, which transfers more when the gas flow is limiting: `kla_eff = s * (1 - exp(-kla / s))`, where `s` is the capacity of the gas flow. Both assume a well-mixed liquid and a kLa and pressure that do not vary with height.
 
 `pHControllerModel` regulates pH algebraically through gas-phase CO2, base addition, and acid addition within configured limits. Carbonate species are equilibrated algebraically; optional monoprotic non-carbonate buffers, such as phosphate or HEPES, are configured in `acid_base_properties.buffers` and tracked as additional ODE states.
 
@@ -650,7 +653,7 @@ The notebooks in `test/` exercise stoichiometry, buffer behavior, each operating
 
 ## Limitations
 
-- Bubble columns and airlifts are not implemented. All reactors are assumed to be well mixed.
+- The liquid is well mixed in all reactors. The bubble-column and airlift `k_L`, bubble size and geometry are uncalibrated assumptions.
 - The non-carbonate buffer model supports monoprotic equilibria. Model multiprotic buffers as separate relevant equilibria if appropriate.
 - Temperature effects and cell-death mechanisms beyond configured viability events are not represented by the current kinetic framework.
 - Schema validation infrastructure exists, but detailed schema validation is not currently invoked by parameter loading.

@@ -12,7 +12,11 @@ from animakinetica import (
 )
 from animakinetica.core.parameters import Parameter
 from animakinetica.models.gas_controllers import MOLAR_GAS_VOLUME, create_gas_controller_model
-from animakinetica.models.mass_transfer import RockingBagTransfer
+from animakinetica.models.mass_transfer import (
+    AirliftTransfer,
+    BubbleColumnTransfer,
+    RockingBagTransfer,
+)
 
 BASE = [
     "base_parameters",
@@ -25,11 +29,12 @@ CASCADES = [c for c in GasController
             if c not in (GasController.FIXED, GasController.CASCADE_ROCK_ANGLE_XO2)]
 
 
-def _load(*extra, gas_balance=True, gas_phase="well_mixed"):
+def _load(*extra, gas_balance=True, gas_phase=None):
     params = SimulationParameters.load_parameters(BASE + list(extra))
     params.gas_transfer.gas_balance = Parameter(
         name="gas balance", value=int(gas_balance), unit="-")
-    params.gas_transfer.gas_phase = Parameter(name="gas phase", value=gas_phase, unit="-")
+    if gas_phase is not None:
+        params.gas_transfer.gas_phase = Parameter(name="gas phase", value=gas_phase, unit="-")
     return params
 
 
@@ -150,3 +155,56 @@ def test_shake_flask_cannot_run_continuously():
     with pytest.raises(ValueError, match="cannot run"):
         CellCultureSimulation(parameters=_load("reactors/shake_flask"),
                               operating_mode=OperatingMode.CHEMOSTAT)
+
+
+def test_bubble_column_kla_follows_the_bubble_size_model():
+    transfer = BubbleColumnTransfer(2e-4, 0.003, 0.25, 0.5)
+    v_g = 3.0 / 3600 * 2.0 / 0.5  # Fg 3 L/L/h in 2 m3
+    assert transfer.kla({"Fg": 3.0}, 2000) == pytest.approx(2e-4 * 6 * (v_g / 0.25) / 0.003 * 3600)
+
+
+def test_airlift_circulation_balances_and_lowers_the_holdup():
+    column = BubbleColumnTransfer(2e-4, 0.003, 0.25, 0.5)
+    airlift = AirliftTransfer(2e-4, 0.003, 0.25, 0.5, 0.5, 11.4)
+    U = airlift.circulation_velocity(6.0, 2000)
+    riser_holdup = airlift.holdup(6.0, 2000) / 0.5
+    assert U**2 == pytest.approx(2 * 9.81 * 4.0 * riser_holdup / 11.4, rel=1e-9)
+    assert airlift.kla({"Fg": 6.0}, 2000) < column.kla({"Fg": 6.0}, 2000)
+    # Solving for the gas flow returns it.
+    target = airlift.kla({"Fg": 2.5}, 2000)
+    assert airlift.solve("Fg", {}, 2000, target, 6.0) == pytest.approx(2.5, rel=1e-9)
+
+
+@pytest.mark.parametrize("gas_balance", [False, True])
+@pytest.mark.parametrize("controller", [GasController.CASCADE_FG_XO2, GasController.CASCADE_XO2_FG])
+@pytest.mark.parametrize("reactor", ["bubble_column", "airlift"])
+def test_sparged_column_cascade_meets_demand_until_its_limit(reactor, controller, gas_balance):
+    model = create_gas_controller_model(
+        controller, _load(f"reactors/{reactor}", gas_balance=gas_balance))
+    C_O2 = model.DO_setpoint
+    met = 0
+    for demand in np.linspace(0.05, 80.0, 100):
+        model.control_DO(V=model.V_current, D=0.0, C_O2_in=0.0, C_O2=C_O2, q_O2=1.0, Xv=demand)
+        overall = model._effective_kla(model.klO2a_current, model.Fg_current, model.H_O2)
+        available = overall * (model.H_O2 * model.P_avg * model.y_O2_current - C_O2)
+        assert model.OTR_current <= demand * (1 + 1e-9)
+        assert model.OTR_current <= available * (1 + 1e-6)
+        met += model.OTR_current == pytest.approx(demand)
+    assert met > 0
+    assert model.OTR_current < 80.0
+    assert model.N_current == 0.0
+
+
+@pytest.mark.parametrize("reactor", ["bubble_column", "airlift"])
+def test_sparged_columns_run_a_batch(reactor):
+    sim = CellCultureSimulation(parameters=_load(f"reactors/{reactor}"),
+                                operating_mode=OperatingMode.BATCH)
+    batch = sim.run_simulation(number_of_batches=1).batches[0]
+    assert batch.Xv_final > 5 * float(sim.parameters.initial_conditions.X_inoc)
+    assert max(batch.P_over_V_list) == 0.0
+
+
+def test_a_bubble_column_has_no_stirrer_cascade():
+    with pytest.raises(ValueError, match="does not fit"):
+        create_gas_controller_model(GasController.CASCADE_N_FG, _load("reactors/bubble_column"))
+

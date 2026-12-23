@@ -174,7 +174,8 @@ class CellCultureSimulation:
         gas_controller : GasController, optional
             Dissolved-oxygen gas-control strategy. Defaults to the one for
             ``reactor.type``: the N, Fg, O2 cascade for stirred tanks, the
-            rocking cascade for rocking bags, none for shake flasks.
+            rocking cascade for rocking bags, the Fg, O2 cascade for bubble
+            columns and airlifts, none for shake flasks.
         operating_mode : OperatingMode, default=OperatingMode.BATCH
             Bioreactor operating mode used to construct ODE phases.
         feed_strategy : FeedStrategy, optional

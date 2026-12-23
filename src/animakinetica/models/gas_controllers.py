@@ -6,7 +6,7 @@ agitation speed, sparging rate, and—where enabled—inlet oxygen fraction with
 their configured limits.  The ODE systems use the resulting ``OTR_current`` in
 the dissolved-oxygen balance.
 
-Stirred tanks, rocking bags and shake flasks are supported. The liquid-side
+Stirred tanks, bubble columns, airlifts, rocking bags and shake flasks are supported. The liquid-side
 ``klO2a_current`` (1/h) comes from the reactor's model in
 :mod:`animakinetica.models.mass_transfer`. Stirred tanks also expose power
 input per liquid volume (W/m³) and superficial gas velocity (m/s) for logging.
@@ -22,7 +22,8 @@ from enum import Enum
 from scipy.optimize import brentq
 from animakinetica.core.parameters import SimulationParameters
 from animakinetica.models.mass_transfer import (
-    ReactorType, RockingBagTransfer, ShakeFlaskTransfer, StirredTankTransfer,
+    AirliftTransfer, BubbleColumnTransfer, ReactorType, RockingBagTransfer,
+    ShakeFlaskTransfer, StirredTankTransfer,
 )
 
 # Molar gas volume at 0 degC and 1 atm (L/mol), used for gas flows in L/L/h.
@@ -37,6 +38,8 @@ __all__ = [
     "STRCascadeControllerModel",
     "RockingBagControllerModel",
     "ShakeFlaskControllerModel",
+    "BubbleColumnControllerModel",
+    "AirliftControllerModel",
     "create_gas_controller_model",
     "default_gas_controller",
 ]
@@ -74,6 +77,11 @@ _CASCADE_ORDERS = {
 _ALLOWED_CONTROLLERS = {
     ReactorType.STIRRED_TANK: tuple(
         c for c in GasController if c != GasController.CASCADE_ROCK_ANGLE_XO2),
+    # No stirrer: only gas flow and inlet oxygen fraction can be controlled.
+    ReactorType.BUBBLE_COLUMN: (
+        GasController.CASCADE_FG_XO2, GasController.CASCADE_XO2_FG, GasController.FIXED),
+    ReactorType.AIRLIFT: (
+        GasController.CASCADE_FG_XO2, GasController.CASCADE_XO2_FG, GasController.FIXED),
     ReactorType.ROCKING_BAG: (GasController.CASCADE_ROCK_ANGLE_XO2, GasController.FIXED),
     ReactorType.SHAKE_FLASK: (GasController.FIXED,),
 }
@@ -493,12 +501,74 @@ class ShakeFlaskControllerModel(OrderedCascadeControllerModel):
         self._set_closure_flow()
 
 
+class BubbleColumnControllerModel(OrderedCascadeControllerModel):
+    """Bubble column: gas flow and inlet oxygen fraction.
+
+    ``kLa`` comes from a bubble size model, see
+    :class:`~animakinetica.models.mass_transfer.BubbleColumnTransfer`. There is
+    no stirrer, so ``N_current`` and ``P_over_V_current`` stay zero.
+    """
+
+    reactor_name = ReactorType.BUBBLE_COLUMN
+
+    def __init__(self, params: SimulationParameters, order: tuple):
+        _require(params.gas_transfer, ("k_L_O2", "bubble_rise_velocity"), self.reactor_name)
+        _require(params.reactor, ("bubble_diameter",), self.reactor_name)
+        super().__init__(params, self._build_transfer(params), order)
+        self.N_min = self.N_max = self.N_current = 0.0
+        # The fullest vessel has the highest gas velocity at a given L/L/h.
+        velocity = self._sparged_velocity(self.Fg_max, float(params.reactor.V_max))
+        if velocity > 0.04:
+            warnings.warn(
+                f"Gas velocity reaches {velocity:.3f} m/s, above the bubbly flow regime "
+                "(about 0.04 m/s) that the kLa model assumes.")
+        self._finish_setup()
+
+    def _transfer_arguments(self, params: SimulationParameters) -> tuple:
+        area = np.pi * (float(params.reactor.D_reactor) / 2)**2
+        return (float(params.gas_transfer.k_L_O2), float(params.reactor.bubble_diameter),
+                float(params.gas_transfer.bubble_rise_velocity), area)
+
+    def _build_transfer(self, params: SimulationParameters):
+        return BubbleColumnTransfer(*self._transfer_arguments(params))
+
+    def _sparged_velocity(self, Fg: float, V: float) -> float:
+        return self.transfer.superficial_gas_velocity(Fg, V)
+
+    def _update_hydrodynamics(self) -> None:
+        self.P_over_V_current = 0.0
+        self.v_s_current = self.transfer.superficial_gas_velocity(self.Fg_current, self.V_current)
+
+
+class AirliftControllerModel(BubbleColumnControllerModel):
+    """Airlift: as a bubble column, with liquid circulation.
+
+    See :class:`~animakinetica.models.mass_transfer.AirliftTransfer`.
+    ``v_s_current`` is the gas velocity over the whole cross-section.
+    """
+
+    reactor_name = ReactorType.AIRLIFT
+
+    def _build_transfer(self, params: SimulationParameters):
+        _require(params.reactor, ("riser_area_fraction", "loop_loss_coefficient"), self.reactor_name)
+        fraction = float(params.reactor.riser_area_fraction)
+        if not 0.0 < fraction < 1.0:
+            raise ValueError(f"reactor.riser_area_fraction must be between 0 and 1, got {fraction}")
+        return AirliftTransfer(*self._transfer_arguments(params), fraction,
+                               float(params.reactor.loop_loss_coefficient))
+
+    def _sparged_velocity(self, Fg: float, V: float) -> float:
+        return self.transfer.riser_gas_velocity(Fg, V)
+
+
 def default_gas_controller(params: SimulationParameters) -> GasController:
     """Return the gas controller used when none is chosen for this reactor."""
     return {
         ReactorType.STIRRED_TANK: GasController.CASCADE_N_FG_XO2,
         ReactorType.ROCKING_BAG: GasController.CASCADE_ROCK_ANGLE_XO2,
         ReactorType.SHAKE_FLASK: GasController.FIXED,
+        ReactorType.BUBBLE_COLUMN: GasController.CASCADE_FG_XO2,
+        ReactorType.AIRLIFT: GasController.CASCADE_FG_XO2,
     }[params.reactor.reactor_type]
 
 
@@ -535,7 +605,7 @@ def create_gas_controller_model(
                          f"'{reactor_type}'. Choose one of: {names}.")
     order = _CASCADE_ORDERS[controller_type]
     phase = params.gas_transfer.gas_phase
-    if (reactor_type != ReactorType.STIRRED_TANK and phase is not None
+    if (reactor_type not in ReactorType.SPARGED and phase is not None
             and str(getattr(phase, "value", phase)) == "plug_flow"):
         # Bags and flasks exchange gas with a headspace, not with rising bubbles.
         raise ValueError(f"gas_transfer.gas_phase 'plug_flow' does not apply to reactor "
@@ -544,4 +614,8 @@ def create_gas_controller_model(
         return ShakeFlaskControllerModel(params)
     if reactor_type == ReactorType.ROCKING_BAG:
         return RockingBagControllerModel(params, order)
+    if reactor_type == ReactorType.BUBBLE_COLUMN:
+        return BubbleColumnControllerModel(params, order)
+    if reactor_type == ReactorType.AIRLIFT:
+        return AirliftControllerModel(params, order)
     return STRCascadeControllerModel(params, order)

@@ -1,14 +1,16 @@
 """Oxygen mass-transfer models for the supported reactor types.
 
 Each model returns the liquid-side oxygen ``kLa`` (1/h) for a set of actuator
-settings and a culture volume. All of them are power laws in every actuator, so
-one expression inverts any of them for the cascade controller.
+settings and a culture volume. All of them except the airlift are power laws in
+every actuator, so one expression inverts them for the cascade controller; the
+airlift is inverted numerically.
 
 Actuator names are ``"N"`` (stirring, rocking or shaking rate, rpm), ``"Fg"``
 (gas flow, L/L/h) and ``"angle"`` (rocking angle, degrees).
 """
 from abc import ABC, abstractmethod
 import numpy as np
+from scipy.optimize import brentq
 
 __all__ = [
     "ReactorType",
@@ -16,6 +18,8 @@ __all__ = [
     "StirredTankTransfer",
     "RockingBagTransfer",
     "ShakeFlaskTransfer",
+    "BubbleColumnTransfer",
+    "AirliftTransfer",
 ]
 
 
@@ -24,7 +28,11 @@ class ReactorType:
     STIRRED_TANK = "stirred_tank"
     SHAKE_FLASK = "shake_flask"
     ROCKING_BAG = "rocking_bag"
-    ALL = (STIRRED_TANK, SHAKE_FLASK, ROCKING_BAG)
+    BUBBLE_COLUMN = "bubble_column"
+    AIRLIFT = "airlift"
+    ALL = (STIRRED_TANK, SHAKE_FLASK, ROCKING_BAG, BUBBLE_COLUMN, AIRLIFT)
+    #: Reactors in which gas rises through the liquid as bubbles.
+    SPARGED = (STIRRED_TANK, BUBBLE_COLUMN, AIRLIFT)
 
 
 class PowerLawTransfer(ABC):
@@ -125,3 +133,110 @@ class ShakeFlaskTransfer(PowerLawTransfer):
                        * np.power(self.shaking_diameter_cm, 0.33)
                        * np.power(self.flask_diameter_mm, 1.88))
         return otr_per_bar * 1.01325 / self.H_O2
+
+
+class BubbleColumnTransfer(PowerLawTransfer):
+    """Bubble column in the homogeneous (bubbly) flow regime.
+
+    ``kLa = k_L * a`` with the interfacial area of spherical bubbles,
+    ``a = 6 * holdup / d_b``, and the gas holdup ``holdup = v_g / v_rise``.
+    This is used instead of the common ``kLa = 0.32 v_g^0.7`` correlation,
+    which was measured in water at much higher gas velocities.
+
+    Assumptions:
+
+    * Bubbles of one size ``d_b`` rise at one speed ``v_rise``, without
+      coalescence or break-up. This holds at low superficial gas velocity
+      ``v_g`` (below about 0.04 m/s), as used for animal cells.
+    * The holdup is small (a few percent), so it does not change the liquid
+      volume and bubbles do not hinder each other.
+    * ``k_L`` is a constant of the medium and bubble size. It depends strongly on
+      surfactants such as Pluronic F68 and should be fitted to measurements.
+    * ``v_g`` uses the gas flow at 0 degC and 1 atm, without correcting for the
+      pressure in the column.
+    """
+
+    def __init__(self, k_L: float, bubble_diameter: float, rise_velocity: float,
+                 cross_area: float):
+        self.k_L = k_L
+        self.bubble_diameter = bubble_diameter
+        self.rise_velocity = rise_velocity
+        self.cross_area = cross_area
+        self.exponents = {"Fg": 1.0}
+
+    def superficial_gas_velocity(self, Fg: float, V: float) -> float:
+        """Return gas velocity over the whole cross-section (m/s)."""
+        return Fg / 3600 * (V / 1000) / self.cross_area
+
+    def holdup(self, Fg: float, V: float) -> float:
+        """Return the gas volume fraction of the whole vessel."""
+        return self.superficial_gas_velocity(Fg, V) / self.rise_velocity
+
+    def kla(self, settings: dict, V: float) -> float:
+        area = 6.0 * self.holdup(settings["Fg"], V) / self.bubble_diameter
+        return self.k_L * area * 3600
+
+
+class AirliftTransfer(BubbleColumnTransfer):
+    """Airlift: gas sparged into the riser drives liquid around a loop.
+
+    The circulating liquid carries the bubbles up faster, so they stay shorter
+    than in a bubble column, and only the riser holds gas::
+
+        v_gr  = v_g / riser_fraction
+        eps_r = v_gr / (v_rise + U_L)          (riser holdup)
+        U_L^2 = 2 g H eps_r / (K_B (A_r / A_d)^2)
+        kLa   = k_L * 6 * riser_fraction * eps_r / d_b
+
+    ``U_L`` is the superficial liquid velocity in the riser, from the balance of
+    Chisti et al. between the density difference of riser and downcomer and the
+    friction loss at the bottom of the loop. ``K_B`` is the loop loss
+    coefficient; Chisti et al. give ``11.402 (A_d / A_b)^0.789``, with ``A_b``
+    the free area under the baffle. ``H`` is the liquid height.
+
+    Assumptions, in addition to those of :class:`BubbleColumnTransfer`:
+
+    * All gas disengages at the top, so the downcomer holds no bubbles. This
+      needs a large enough gas separator and overestimates the circulation
+      otherwise.
+    * Friction at the top of the loop and along the walls is neglected.
+    * The liquid as a whole is well mixed, including riser and downcomer: the
+      circulation time is much shorter than the time for concentrations to
+      change. Oxygen depletion in a long downcomer is not modelled.
+    * The liquid velocity carries bubbles up at ``U_L``, neglecting the factor
+      ``1 / (1 - eps_r)`` between superficial and actual velocity.
+    """
+
+    def __init__(self, k_L: float, bubble_diameter: float, rise_velocity: float,
+                 cross_area: float, riser_fraction: float, loss_coefficient: float):
+        super().__init__(k_L, bubble_diameter, rise_velocity, cross_area)
+        self.riser_fraction = riser_fraction
+        self.loss_coefficient = loss_coefficient
+
+    def riser_gas_velocity(self, Fg: float, V: float) -> float:
+        """Return the superficial gas velocity in the riser (m/s)."""
+        return self.superficial_gas_velocity(Fg, V) / self.riser_fraction
+
+    def circulation_velocity(self, Fg: float, V: float) -> float:
+        """Return the superficial liquid velocity in the riser (m/s)."""
+        v_gr = self.riser_gas_velocity(Fg, V)
+        if v_gr <= 0:
+            return 0.0
+        height = V / 1000 / self.cross_area
+        ratio = self.riser_fraction / (1.0 - self.riser_fraction)  # A_r / A_d
+        drive = 2.0 * 9.81 * height * v_gr / (self.loss_coefficient * ratio**2)
+        # U^2 (v_rise + U) = drive has one positive root, below sqrt(drive / v_rise).
+        return brentq(lambda U: U**2 * (self.rise_velocity + U) - drive,
+                      0.0, np.sqrt(drive / self.rise_velocity), xtol=1e-12, rtol=1e-12)
+
+    def holdup(self, Fg: float, V: float) -> float:
+        """Return the gas volume fraction of the whole vessel."""
+        riser = self.riser_gas_velocity(Fg, V) / (self.rise_velocity + self.circulation_velocity(Fg, V))
+        return self.riser_fraction * riser
+
+    def solve(self, name: str, settings: dict, V: float, target: float, upper: float) -> float:
+        def residual(value):
+            return self.kla({**settings, name: value}, V) - target
+        if residual(upper) <= 0:
+            return upper
+        return brentq(residual, 0.0, upper, xtol=1e-12, rtol=1e-12)

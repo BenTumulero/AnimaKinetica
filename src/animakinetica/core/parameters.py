@@ -880,7 +880,8 @@ class ReactorParameters:
     F_L_max: Parameter = field(init=False)
     D_max: Parameter = field(init=False)
 
-    # Reactor type: "stirred_tank" (default), "shake_flask" or "rocking_bag"
+    # Reactor type: "stirred_tank" (default), "shake_flask", "rocking_bag",
+    # "bubble_column" or "airlift"
     type: Optional[Parameter] = None
     # Rocking bag
     angle_min: Optional[Parameter] = None  # degrees
@@ -891,6 +892,10 @@ class ReactorParameters:
     shaking_diameter: Optional[Parameter] = None  # cm
     closure_transfer_coefficient: Optional[Parameter] = None  # mol/s
     medium_osmolality: Optional[Parameter] = None  # osmol/kg
+    # Bubble column and airlift (D_reactor is the column diameter)
+    bubble_diameter: Optional[Parameter] = None  # m
+    riser_area_fraction: Optional[Parameter] = None  # airlift: riser area / total area
+    loop_loss_coefficient: Optional[Parameter] = None  # airlift: friction loss of the loop
 
     @property
     def reactor_type(self) -> str:
@@ -1135,7 +1140,7 @@ class GasTransferConstants:
     D_L_CO2: Parameter
     # Limits O2 and CO2 transfer to what the gas flow carries; 0 switches it off.
     gas_balance: Optional[Parameter] = None
-    # Gas composition in the balance: "well_mixed" or "plug_flow" (stirred tank only).
+    # Gas composition in the balance: "well_mixed" or "plug_flow" (sparged reactors).
     gas_phase: Optional[Parameter] = None
     # kLa correlation constants; see models.mass_transfer.
     kla_coefficient: Optional[Parameter] = None
@@ -1144,6 +1149,9 @@ class GasTransferConstants:
     kla_rate_exponent: Optional[Parameter] = None
     kla_angle_exponent: Optional[Parameter] = None
     kla_volume_exponent: Optional[Parameter] = None
+    # Bubble column and airlift
+    k_L_O2: Optional[Parameter] = None  # liquid-film coefficient (m/s)
+    bubble_rise_velocity: Optional[Parameter] = None  # relative to the liquid (m/s)
 
 _POSITIVE_PARAMETERS = """
     cell_properties.td cell_properties.wet_cell_mass cell_properties.dry_mass_fraction
@@ -1163,6 +1171,8 @@ _POSITIVE_PARAMETERS = """
     gas_transfer.kla_velocity_exponent gas_transfer.kla_rate_exponent
     gas_transfer.kla_angle_exponent reactor.angle_max reactor.shaking_diameter
     reactor.closure_transfer_coefficient reactor.medium_osmolality
+    reactor.bubble_diameter reactor.riser_area_fraction reactor.loop_loss_coefficient
+    gas_transfer.k_L_O2 gas_transfer.bubble_rise_velocity
 """
 
 _NON_NEGATIVE_PARAMETERS = """
@@ -1559,7 +1569,7 @@ class SimulationParameters:
                         f"{high} ({values[high]:g})"
                     )
 
-        reactor_types = ("stirred_tank", "shake_flask", "rocking_bag")
+        reactor_types = ("stirred_tank", "shake_flask", "rocking_bag", "bubble_column", "airlift")
         if self.reactor is not None and self.reactor.reactor_type not in reactor_types:
             problems.append(f"reactor.type must be one of {', '.join(reactor_types)}, "
                             f"got {self.reactor.reactor_type}")

@@ -1,6 +1,6 @@
 # AnimaKinetica: instructions for AI agents
 
-AnimaKinetica simulates animal-cell cultivation in stirred-tank bioreactors (TU Delft, Bioprocess Engineering). It covers proliferation only; differentiation and further reactor types (bubble column, airlift) are possible later extensions. Shake flasks and rocking bags are selected with `reactor.type`.
+AnimaKinetica simulates animal-cell cultivation in stirred-tank bioreactors (TU Delft, Bioprocess Engineering). It covers proliferation only; differentiation and further cell-culture stages are possible later extensions. Shake flasks, rocking bags, bubble columns and airlifts are selected with `reactor.type`.
 
 `README.md` is the reference for the public API, parameters, KPIs, units and state variables. Check names against the source before you use them. Do not copy API details into this file.
 

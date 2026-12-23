@@ -1,0 +1,54 @@
+# Load after base_parameters and before the operating-mode file:
+# SimulationParameters.load_parameters(["base_parameters", ..., "reactors/bubble_column"])
+# Geometry, bubble size, k_L and gas flow range are assumptions; set your own.
+# k_L depends strongly on surfactants; fit it to a measured kLa of your medium.
+metadata:
+  name: "bubble_column"
+  description: "2000 L working volume bubble column, about 4 m liquid height."
+  version: "1.0.0"
+  created: "2026-12-22"
+
+reactor:
+  type:
+    name: "type"
+    value: "bubble_column"
+    unit: "-"
+  V_reactor:
+    name: "V_reactor"
+    value: 2500
+    unit: "L"
+  D_reactor:
+    name: "D_reactor"
+    value: 0.8
+    unit: "m"
+  P_operating:
+    name: "P_operating"
+    value: 1.2
+    unit: "atm"
+  Fg_min:
+    name: "Fg_min"
+    value: 0.6
+    unit: "L/L/h"
+  Fg_max:
+    name: "Fg_max"
+    value: 6.0
+    unit: "L/L/h"
+  bubble_diameter:
+    name: "bubble_diameter"
+    value: 0.003
+    unit: "m"
+
+gas_transfer:
+  # Bubbles rise in close to plug flow in a tall sparged vessel.
+  gas_phase:
+    name: "gas_phase"
+    value: "plug_flow"
+    unit: "-"
+  k_L_O2:
+    name: "k_L_O2"
+    value: 2.0e-4
+    unit: "m/s"
+  bubble_rise_velocity:
+    name: "bubble_rise_velocity"
+    value: 0.25
+    unit: "m/s"
