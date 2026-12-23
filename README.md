@@ -298,7 +298,18 @@ sim = CellCultureSimulation(
 )
 ```
 
-Supported forms are `"linear"`, `"exponential"`, `"hyperbolic"`, and `"power_decay"`. Ensure that the selected form's required IC50, IC100, and/or exponent parameters are present in the `kinetics` section.
+Supported forms are `"linear"`, `"exponential"`, `"hyperbolic"`, and `"power_decay"`. Each form uses its own constants, and only those:
+
+| Form | Growth factor | Constants used |
+| --- | --- | --- |
+| `linear` | $1 - C/IC_{100}$ | `IC100_*` |
+| `exponential` | $\exp(-C/IC_{50})$ | `IC50_*` |
+| `hyperbolic` | $1/(1 + C/IC_{50})$ | `IC50_*` |
+| `power_decay` | $\max(1 - C/IC_{100}, 0)^{\varphi}$ | `IC100_*`, `phi_power_decay_*` |
+
+For osmolality, $C$ is the distance from `Osm_baseline_inhibition`, in either direction, and the IC values are absolute osmolalities. Ensure that the selected form's constants are present in the `kinetics` section.
+
+Oxygen and dissolved CO2 have one fixed form each and no selector: oxygen uses $IC_{50}^{n}/(IC_{50}^{n} + (C - C_{O_2,inh,min})^{n})$ and CO2 uses $1 - (C/IC_{100})^{n}$, so `IC50_CO2` is not used by the model. Lactate and ammonia `IC100` values are used whatever the form is selected: they are terminal-event ceilings and scale the toxicity-based perfusion strategies.
 
 ### Stoichiometry modes
 
@@ -529,6 +540,17 @@ data.plot_balances(max_batches=5).show()
 `plot_response_curves` shades the range each batch visited on the curves of the kinetic model. `plot_excess_kinetic_rates` shows the empirical excess-kinetics rates that set the catabolic yield ratios; they need not add up to the uptake rates the model used.
 
 `SimulationData.plot_all(individual_batch=1, max_batches_to_plot=5)` returns the standard collection of available batch-level and campaign-level figures. `BatchData` also exposes direct batch plotting shortcuts, for example `batch.plot_kinetic_rates()`.
+
+### Reactor schematic
+
+`draw_reactor_setup` draws the modelled reactor, its flows, and its control order as an SVG image. It accepts a simulation, a result, or a parameter set with an operating mode, and shows only the parts that the model uses. Cylindrical vessels keep their proportions, except very slim or wide ones.
+
+```python
+from pathlib import Path
+from animakinetica.analysis import draw_reactor_setup
+
+Path("reactor.svg").write_text(draw_reactor_setup(sim), encoding="utf-8")
+```
 
 Detailed controller and kinetic figures require stored batches (`store_batches=True`). Plots can also be imported directly from `animakinetica.analysis` when a functional rather than object-oriented interface is preferred.
 

@@ -1364,6 +1364,8 @@ class SimulationData:
         Timestamp assigned when this instance is created.
     parameters : SimulationParameters, optional
         Parameter set used to generate the results.
+    gas_controller : str, default="NA"
+        Selected oxygen control cascade, as the ``GasController`` value.
 
     Notes
     -----
@@ -1380,6 +1382,7 @@ class SimulationData:
     perfusion_strategy: str = "NA"
     timestamp: datetime = field(default_factory=datetime.now)
     parameters: SimulationParameters = None
+    gas_controller: str = "NA"
 
     # Maps closure 'basis' keys to Excel report section titles.
     # Used by _build_closure_sheet_sections and _build_delta_sheet_sections

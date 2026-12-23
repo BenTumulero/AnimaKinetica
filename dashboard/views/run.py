@@ -226,8 +226,9 @@ def select_setup() -> tuple[Setup, dict]:
     return choice, tabs
 
 
-def render_run(choice: Setup, changes: dict, n_changed: int) -> Optional[DashboardModel]:
-    """Render the run button and return the latest result, if any."""
+def build_parameters(choice: Setup, changes: dict
+                     ) -> tuple[Optional[SimulationParameters], Optional[str]]:
+    """Return the parameters for these inputs, and the problem if they conflict."""
     defaults = load_defaults(choice.cell_set, choice.reactor, choice.mode.name)
     balance, phase = GAS_MODELS[choice.gas_model]
     modifications = dict(changes)
@@ -236,18 +237,36 @@ def render_run(choice: Setup, changes: dict, n_changed: int) -> Optional[Dashboa
     if defaults.gas_transfer.gas_phase is not None:
         modifications["gas_transfer.gas_phase"] = phase
 
-    parameters, problem = None, None
     try:
         parameters = _quiet(defaults.create_modified_parameter_object, modifications)
         parameters.validate()
+        return parameters, None
     except (ParameterValidationError, ValueError, ZeroDivisionError) as exc:
         problem = str(exc)
         for path, label in sorted(LABELS.items(), key=lambda item: -len(item[0])):
             problem = problem.replace(path, label.lower())
-        st.error(problem)
+        return None, problem
 
+
+def _state(choice: Setup, changes: dict, models: dict) -> tuple:
+    """Everything that decides the outcome of a run."""
+    return (choice, tuple(sorted(changes.items())), tuple(sorted(models.items())))
+
+
+def results_are_outdated(choice: Setup, changes: dict, models: dict) -> bool:
+    """Tell whether the settings changed after the results on the page were made."""
+    result = st.session_state.get("run_result")
+    return result is not None and result[0] != _state(choice, changes, models)
+
+
+def render_run(choice: Setup, changes: dict, models: dict, n_changed: int,
+               parameters: Optional[SimulationParameters],
+               problem: Optional[str]) -> Optional[DashboardModel]:
+    """Render the run button and return the latest result, if any."""
+    if problem is not None:
+        st.error(problem)
     st.caption(f"{n_changed} changed from the preset.")
-    state = (choice, tuple(sorted(changes.items())))
+    state = _state(choice, changes, models)
     if st.button("Run simulation", type="primary", disabled=problem is not None):
         st.session_state.pop("run_result", None)
         try:
@@ -261,6 +280,7 @@ def render_run(choice: Setup, changes: dict, n_changed: int) -> Optional[Dashboa
                     operating_mode=choice.mode,
                     feed_strategy=choice.feed,
                     perfusion_strategy=choice.perfusion,
+                    **models,
                 )
                 _quiet(simulation.run_simulation, **HORIZONS[choice.horizon])
                 model = PickleSource().from_object(simulation, name="New simulation")
@@ -273,8 +293,8 @@ def render_run(choice: Setup, changes: dict, n_changed: int) -> Optional[Dashboa
 
     if "run_result" not in st.session_state:
         return None
-    run_state, model, archive, notes = st.session_state.run_result
-    if run_state != state:
+    _, model, archive, notes = st.session_state.run_result
+    if results_are_outdated(choice, changes, models):
         st.warning("The settings changed after this run. Run again to update the results.")
     for note in notes:
         st.warning(note)

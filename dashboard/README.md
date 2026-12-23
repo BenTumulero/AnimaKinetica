@@ -21,8 +21,14 @@ code. Pages live in `dashboard/views/` (rendered as in-app tabs by `app.py`).
   that act in that process are offered, with sliders for bounded values and
   derived numbers such as volumes and % air saturation. A table lists what
   differs from the preset. The cell preset is chosen in the Cells tab; it
-  changes to "Custom" when a cell value is edited. The limits of the form are not validated ranges. The
+  changes to "Custom" when a cell value is edited. The Cells tab also selects
+  the inhibition model for lactate, ammonia and osmolality: each selector shows
+  the growth-factor equation and offers only the constants that model uses. The limits of the form are not validated ranges. The
   package rejects physically impossible values.
+- **Reactor view**: a collapsible panel above the tabs draws the modelled reactor
+  with its flows, gas supply, and control order. For a new simulation it follows
+  the Setup choices and marks changed values in red; for a saved result it shows
+  the settings of that result. The drawing can be downloaded as SVG.
 - **Saved results**: loads `SimulationData` pickles produced by
   `sim.data.save(...)` / `sim.data.save_pickle(...)` (also accepts full
   `CellCultureSimulation` pickles) and delegates all plotting to the

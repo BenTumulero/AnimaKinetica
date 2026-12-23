@@ -9,9 +9,17 @@ changes.
 UNUSED = ("Not used by the model: changing it does not change any result.")
 
 
-def _unused_ic50(name: str) -> str:
-    return (f"Not used by the model: changing it does not change any result. "
-            f"Growth inhibition by {name} is set by its IC100.")
+def _ic50(name: str) -> str:
+    return (f"The {name} concentration at which growth is half as fast. It is "
+            "used by the exponential and hyperbolic models only; the linear and "
+            "power-decay models use the IC100 instead.")
+
+
+def _phi(name: str) -> str:
+    return (f"Shape of power-decay inhibition by {name}: growth factor = "
+            "(1 - C / IC100)^φ. Below 1 the factor drops steeply near zero "
+            "concentration and flattens; above 1 it stays high and falls late. "
+            "It is used by the power-decay model only.")
 
 
 HELP = {
@@ -23,17 +31,21 @@ HELP = {
     "kinetics.K_Gln": "Glutamine concentration at which growth is half as fast (Monod). A higher value means glutamine starts to limit growth earlier.",
     "kinetics.K_O2": "Dissolved oxygen concentration at which growth is half as fast (Monod). It has little effect while oxygen stays near its setpoint, and matters when oxygen supply falls short.",
     # Cells: inhibition
-    "kinetics.IC50_Lac": _unused_ic50("lactate"),
-    "kinetics.IC100_Lac": "Lactate concentration at which growth stops; reaching it ends the run. A higher value means weaker inhibition. The toxicity-based perfusion strategies also scale their response with it.",
-    "kinetics.IC50_Amm": _unused_ic50("ammonia"),
-    "kinetics.IC100_Amm": "Ammonia concentration at which growth stops; reaching it ends the run. A higher value means weaker inhibition. The toxicity-based perfusion strategies also scale their response with it.",
-    "kinetics.IC50_CO2": _unused_ic50("CO2"),
+    "kinetics.IC50_Lac": _ic50("lactate"),
+    "kinetics.IC100_Lac": "Lactate concentration at which growth stops; reaching it ends the run, whichever inhibition model is chosen. A higher value means weaker inhibition. The toxicity-based perfusion strategies also scale their response with it.",
+    "kinetics.phi_power_decay_Lac": _phi("lactate"),
+    "kinetics.IC50_Amm": _ic50("ammonia"),
+    "kinetics.IC100_Amm": "Ammonia concentration at which growth stops; reaching it ends the run, whichever inhibition model is chosen. A higher value means weaker inhibition. The toxicity-based perfusion strategies also scale their response with it.",
+    "kinetics.phi_power_decay_Amm": _phi("ammonia"),
     "kinetics.IC100_CO2": "Dissolved CO2 concentration at which growth stops. A higher value means weaker inhibition. CO2 builds up when gas flow is too low to strip it.",
     "kinetics.n_CO2": "Shape of CO2 inhibition: growth factor = 1 - (CO2 / IC100)^n. Below IC100, a higher exponent means weaker inhibition.",
-    "kinetics.IC50_O2": "Dissolved oxygen level (above a small threshold) at which high oxygen halves growth. A higher value means weaker inhibition. It only matters when oxygen rises well above the usual setpoint.",
+    "kinetics.IC50_O2": "Dissolved oxygen level (above the threshold below) at which high oxygen halves growth. A higher value means weaker inhibition. It only matters when oxygen rises well above the usual setpoint.",
     "kinetics.n_O2": "Steepness of the inhibition by high oxygen. It only matters when oxygen rises well above the usual setpoint, and its effect is small.",
-    "kinetics.IC50_Osm": _unused_ic50("osmolality"),
-    "kinetics.IC100_Osm": "Sets how sensitive growth is to osmolality. Growth falls in a straight line with the distance from a reference osmolality, in either direction, and stops at the distance set by this value. A higher value means less sensitive cells.",
+    "kinetics.C_O2_inh_min": "Dissolved oxygen below which oxygen inhibition is switched off. Only the amount above it inhibits, so a higher threshold means weaker inhibition at every oxygen level.",
+    "kinetics.IC50_Osm": "Distance from the reference osmolality at which growth is half as fast, given as an absolute osmolality. It is used by the exponential and hyperbolic models only.",
+    "kinetics.IC100_Osm": "Osmolality at which growth stops, in either direction from the reference. A higher value means less sensitive cells. It is used by the linear and power-decay models only.",
+    "kinetics.phi_power_decay_Osm": _phi("osmolality"),
+    "kinetics.Osm_baseline_inhibition": "Osmolality the cells are adapted to. Growth is best here, and every osmolality model measures the distance from it, in either direction.",
     # Cells: size and composition
     "cell_properties.cell_diameter": UNUSED,
     "cell_properties.cell_density": UNUSED,
@@ -140,6 +152,7 @@ CHOICES = {
     "mode": "Decides the phases of the process: whether medium is fed, exchanged or removed.",
     "duration": "One batch shows a single run. The full culture age repeats batches and projects totals to a year.",
     "bag": "Sets the starting values and the kLa correlation, which was measured in a bag of this size.",
+    "inhibition_model": "How growth falls with this inhibitor. Each model uses its own constants, which are the inputs shown under it. Linear and power decay reach zero growth at the IC100; exponential and hyperbolic approach zero without reaching it, so only the IC100 stop condition ends such a run.",
     "cascade": "The order in which the settings are raised to hold dissolved oxygen.",
     "gas_model": "Well-mixed: gas has one composition. Plug flow: oxygen in the bubbles falls with height. Unlimited: the gas flow never limits transfer.",
     "feed": "How the feed flow is calculated over time.",

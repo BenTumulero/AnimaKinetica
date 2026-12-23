@@ -49,15 +49,47 @@ GROWTH_FIELDS = [
 INHIBITION_FIELDS = [
     Field("kinetics.IC50_Lac", "Lactate IC50", 5, 200),
     Field("kinetics.IC100_Lac", "Lactate IC100", 5, 400),
+    Field("kinetics.phi_power_decay_Lac", "Lactate power-decay exponent", 0.05, 3),
     Field("kinetics.IC50_Amm", "Ammonia IC50", 0.5, 30),
     Field("kinetics.IC100_Amm", "Ammonia IC100", 0.5, 60),
-    Field("kinetics.IC50_CO2", "CO2 IC50", 1, 20),
-    Field("kinetics.IC100_CO2", "CO2 IC100", 1, 30),
-    Field("kinetics.n_CO2", "CO2 inhibition exponent", 0, 5),
-    Field("kinetics.IC50_O2", "Oxygen IC50", 0.02, 1),
-    Field("kinetics.n_O2", "Oxygen inhibition exponent", 0, 5),
+    Field("kinetics.phi_power_decay_Amm", "Ammonia power-decay exponent", 0.05, 3),
     Field("kinetics.IC50_Osm", "Osmolality IC50", 300, 800),
     Field("kinetics.IC100_Osm", "Osmolality IC100", 300, 1000),
+    Field("kinetics.phi_power_decay_Osm", "Osmolality power-decay exponent", 0.05, 3),
+    Field("kinetics.Osm_baseline_inhibition", "Reference osmolality", 200, 400),
+    Field("kinetics.IC50_O2", "Oxygen IC50", 0.02, 1),
+    Field("kinetics.n_O2", "Oxygen inhibition exponent", 0.1, 5),
+    Field("kinetics.C_O2_inh_min", "Oxygen inhibition threshold", 0.0, 0.05, False),
+    Field("kinetics.IC100_CO2", "CO2 IC100", 1, 30),
+    Field("kinetics.n_CO2", "CO2 inhibition exponent", 0.1, 5),
+]
+_INHIBITION_INPUTS = {field.path: field for field in INHIBITION_FIELDS}
+
+# Inhibition model -> (name shown, growth factor, the constants it uses).
+# The equations are those in models.kinetics.KineticModel.inhibition_factor.
+INHIBITION_MODELS = {
+    "linear": ("Linear", "1 − C / IC100", ("IC100",)),
+    "exponential": ("Exponential", "exp(−C / IC50)", ("IC50",)),
+    "hyperbolic": ("Hyperbolic", "1 / (1 + C / IC50)", ("IC50",)),
+    "power_decay": ("Power decay", "(1 − C / IC100)^φ above 0, else 0",
+                    ("IC100", "phi_power_decay")),
+}
+
+# Parameter-name suffix -> (name shown, what C is, model without a selector).
+INHIBITORS = {
+    "Lac": ("Lactate", "C is the lactate concentration.", "power_decay"),
+    "Amm": ("Ammonia", "C is the ammonia concentration.", "power_decay"),
+    "Osm": ("Osmolality",
+            "C is the distance from the reference osmolality, in either direction.",
+            "linear"),
+}
+
+# Oxygen and CO2 always use these, and have no selector.
+FIXED_INHIBITION = [
+    ("Oxygen", "IC50^n / (IC50^n + (C − threshold)^n), and 1 below the threshold",
+     ("kinetics.IC50_O2", "kinetics.n_O2", "kinetics.C_O2_inh_min")),
+    ("Carbon dioxide", "1 − (C / IC100)^n",
+     ("kinetics.IC100_CO2", "kinetics.n_CO2")),
 ]
 BODY_FIELDS = [
     Field("cell_properties.cell_diameter", "Cell diameter", 5, 40),
@@ -253,6 +285,9 @@ def _hint(path: str, value: float, current, reactor: str,
         if reactor in SPARGED_VESSELS:
             text += f", liquid height {volume / 1000 / area:.3g} m"
         return text
+    if path in ("kinetics.IC50_Osm", "kinetics.IC100_Osm"):
+        distance = value - current("kinetics.Osm_baseline_inhibition")
+        return f"{distance:,.4g} mOsm/kg from the reference osmolality"
     if path == "cell_properties.td":
         return f"Maximum growth rate: {math.log(2) / value:.3g} 1/h"
     if path == "cell_properties.dry_mass_fraction":
@@ -337,6 +372,22 @@ def _value(params: SimulationParameters, path: str) -> Optional[float]:
     return float(parameter.value)
 
 
+def _model_inputs(suffix: str, model: str) -> list:
+    """The inputs that one inhibitor needs under the chosen model.
+
+    Lactate and ammonia always keep their IC100: it stops the run and scales
+    the toxicity-based perfusion strategies whatever model is chosen.
+    Osmolality always keeps its reference, which every model measures from.
+    """
+    constants = list(INHIBITION_MODELS[model][2])
+    if suffix in ("Lac", "Amm") and "IC100" not in constants:
+        constants.append("IC100")
+    paths = [f"kinetics.{constant}_{suffix}" for constant in constants]
+    if suffix == "Osm":
+        paths.append("kinetics.Osm_baseline_inhibition")
+    return [_INHIBITION_INPUTS[path] for path in paths if path in _INHIBITION_INPUTS]
+
+
 def _step(low: float, high: float) -> float:
     return 10.0 ** math.floor(math.log10((high - low) / 200))
 
@@ -401,16 +452,18 @@ def open_tabs(has_feed: bool, has_perfusion: bool) -> dict:
 def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
            controller: GasController, feed: Optional[FeedStrategy],
            perfusion: Optional[PerfusionStrategy], presets: list,
-           reactor_set: str, tabs: dict, summary) -> tuple[dict, list]:
+           reactor_set: str, tabs: dict, summary) -> tuple[dict, dict, list]:
     """Render the inputs that apply to the chosen process.
 
     ``reactor_set`` names the reactor preset, so that another preset gives fresh
     inputs. ``tabs`` comes from :func:`open_tabs`, and ``summary`` is the container
-    for the list of changes. Returns the changed values by parameter path, and one table row per
-    changed input.
+    for the list of changes. Returns the changed values by parameter path, the
+    chosen inhibition models as keyword arguments for the simulation, and one
+    table row per changed input.
     """
     reactor = defaults.reactor.reactor_type
     changes: dict = {}
+    models: dict = {}
     rows: list = []
     hints: list = []  # filled last, because they use values from other groups
 
@@ -454,6 +507,38 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                 if _hint(field.path, value * scale, current, reactor, mode):
                     hints.append((st.empty(), field.path, value * scale))
 
+    def inhibition(scope: str) -> None:
+        """Render the inhibition models and the inputs each one needs."""
+        st.markdown("**Inhibition**")
+        st.caption("Each inhibitor gives a growth factor between 1 (no inhibition) "
+                   "and 0 (growth stopped). The factors multiply with each other and "
+                   "with the nutrient factors.")
+        for suffix, (title, meaning, preset) in INHIBITORS.items():
+            argument = f"inhibition_model_{suffix}"
+            names = list(INHIBITION_MODELS)
+            chosen = st.columns(2)[0].selectbox(
+                f"{title} inhibition model", names, index=names.index(preset),
+                format_func=lambda name: INHIBITION_MODELS[name][0],
+                key=f"{PREFIX}{_generation('all')}:{scope}:{argument}",
+                on_change=_mark_custom, help=CHOICES["inhibition_model"])
+            if chosen != preset:
+                models[argument] = chosen
+                rows.append({"Parameter": f"{title} inhibition model",
+                             "Preset": INHIBITION_MODELS[preset][0],
+                             "Now": INHIBITION_MODELS[chosen][0], "Unit": "-"})
+            st.caption(f"Growth factor = {INHIBITION_MODELS[chosen][1]}. {meaning}")
+            if suffix in ("Lac", "Amm") and "IC100" not in INHIBITION_MODELS[chosen][2]:
+                st.caption(f"The {title.lower()} IC100 below is not used by this "
+                           "model. It still stops the run when it is reached, and "
+                           "the toxicity-based perfusion strategies scale with it.")
+            group(None, _model_inputs(suffix, chosen), scope, _mark_custom)
+        for title, equation, paths in FIXED_INHIBITION:
+            st.markdown(f"**{title}**: one model, which cannot be changed.")
+            st.caption(f"Growth factor = {equation}. C is the dissolved "
+                       f"{title.lower()} concentration.")
+            group(None, [_INHIBITION_INPUTS[path] for path in paths], scope,
+                  _mark_custom)
+
     with tabs["Cells"]:
         st.session_state.setdefault("cell_preset", cell_set)
         st.columns(3)[0].selectbox(
@@ -465,7 +550,7 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
                    "used as it is.")
         scope = f"{cell_set}:{_generation('cells')}"
         group("Growth", GROWTH_FIELDS, scope, _mark_custom)
-        group("Inhibition", INHIBITION_FIELDS, scope, _mark_custom)
+        inhibition(scope)
         group("Size and composition", BODY_FIELDS, scope, _mark_custom)
         total = sum(changes.get(path, _value(defaults, path)) for path in FRACTIONS)
         if abs(total - 1) > 0.005:
@@ -504,4 +589,4 @@ def render(defaults: SimulationParameters, mode: OperatingMode, cell_set: str,
         right.button("Reset all", on_click=_reset, disabled=not rows)
         if rows:
             st.dataframe(rows, width="stretch", hide_index=True)
-    return changes, rows
+    return changes, models, rows

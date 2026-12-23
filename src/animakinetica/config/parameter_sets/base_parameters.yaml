@@ -160,6 +160,12 @@ kinetics:
     value: 300
     unit: "mOsm/kg"
     # Baseline osmolality to calculate relative osmolality increase for inhibition. Frohlich, B., et al. (2025)
+  phi_power_decay_Osm:
+    name: "Inhibition Power Decay Exponent for Osmolality"
+    value: 0.4
+    unit: "-"
+    # Only used when inhibition_model_Osm is power_decay. Assumed equal to the
+    # lactate and ammonia exponents; no osmolality fit is available.
 
 # Reactor design and operation parameters
 reactor:

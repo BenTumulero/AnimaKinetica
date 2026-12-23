@@ -7,6 +7,7 @@ functions accept either a :class:`CellCultureSimulation`, a
 
 The plotting functions return Plotly figures and do not display or save them;
 call ``fig.show()`` or ``fig.write_html(...)`` in the calling application.
+:func:`draw_reactor_setup` returns an SVG image as text instead.
 """
 
 __version__ = "1.0.0"
@@ -58,6 +59,9 @@ from animakinetica.analysis.stoichiometric_visualization import (
     plot_excess_kinetic_rates,
 )
 
+# Schematic of the reactor, its flows, and its controls (SVG)
+from animakinetica.analysis.setup_visualization import draw_reactor_setup
+
 __all__ = [
     # Analysis tools
     'OptimizationManager',
@@ -95,4 +99,7 @@ __all__ = [
     # Stoichiometric visualization
     'plot_stoichiometric_yields',
     'plot_excess_kinetic_rates',
+
+    # Reactor schematic
+    'draw_reactor_setup',
 ]

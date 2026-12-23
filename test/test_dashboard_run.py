@@ -1,5 +1,6 @@
 """Dashboard run form: every operating mode, input conflicts, and the export."""
 
+import base64
 import io
 import sys
 import zipfile
@@ -250,6 +251,58 @@ def test_cell_concentrations_are_in_billions_per_litre_with_cell_matter():
         table["Final Cell Density (g/L WCM)"] / 4)
 
 
+def test_inhibition_model_sets_its_own_inputs_and_reaches_the_model():
+    app = open_form(OperatingMode.FEDBATCH)
+
+    def model(name):
+        return widget(app.selectbox, f"{name} inhibition model")
+
+    # The preset models: power decay for lactate and ammonia, linear for osmolality.
+    assert [model(name).value for name in ("Lactate", "Ammonia", "Osmolality")] == [
+        "power_decay", "power_decay", "linear"]
+    shown = labels(app)
+    assert {"Lactate IC100", "Lactate power-decay exponent"} <= shown
+    assert "Lactate IC50" not in shown
+    assert {"Osmolality IC100", "Reference osmolality"} <= shown
+    assert not {"Osmolality IC50", "Osmolality power-decay exponent"} & shown
+
+    # Every model shows its own constants, and only those.
+    model("Lactate").set_value("hyperbolic").run()
+    shown = labels(app)
+    assert "Lactate IC50" in shown
+    assert "Lactate power-decay exponent" not in shown
+    # The IC100 stays: it stops the run and scales the perfusion strategies.
+    assert "Lactate IC100" in shown
+    assert any("not used by this model" in c.value for c in app.caption)
+    assert any("1 / (1 + C / IC50)" in c.value for c in app.caption)
+
+    model("Osmolality").set_value("power_decay").run()
+    assert "Osmolality power-decay exponent" in labels(app)
+
+    # CO2 has no IC50 input, because its model does not use one.
+    assert "CO2 IC50" not in labels(app)
+
+    # The choice reaches the kinetic model, and changes the result.
+    assert any("2 parameters changed" in m.value for m in app.markdown)
+    widget(app.button, "Run simulation").click().run()
+    assert not app.exception and not app.error
+    simulation = app.session_state["run_result"][1].simulation_object
+    assert simulation.kinetic_model.inhibition_model_Lac == "hyperbolic"
+    assert simulation.kinetic_model.inhibition_model_Osm == "power_decay"
+
+    # The optimization starts from the same models.
+    widget(app.slider, "Search rounds").set_value(1).run()
+    widget(app.button, "Optimize").click().run()
+    assert not app.exception
+    optimized = app.session_state["optimize_result"][1].simulation_object
+    assert optimized.kinetic_model.inhibition_model_Lac == "hyperbolic"
+    assert optimized.kinetic_model.inhibition_model_Osm == "power_decay"
+
+    # Choosing another model afterwards marks the results as old.
+    model("Ammonia").set_value("linear").run()
+    assert any("settings changed" in w.value for w in app.warning)
+
+
 def test_every_input_has_hover_text():
     sys.path.insert(0, str(APP.parent))
     from views.help import HELP
@@ -296,3 +349,40 @@ def test_cell_preset_sets_the_values_and_turns_custom_on_edit():
     doubling().set_value(36.0).run()
     widget(app.button, "Reset all").click().run()
     assert preset().value == "GFI" and doubling().value == gfi
+
+
+def drawing(app):
+    panel = next(e for e in app.expander if e.label == "Reactor view")
+    images = panel.get("image")
+    if not images:
+        return None
+    header, data = images[0].proto.imgs[0].url.split(",", 1)
+    assert header == "data:image/svg+xml;base64"
+    return base64.b64decode(data).decode("utf-8")
+
+
+def test_reactor_view_follows_the_setup():
+    app = open_form(OperatingMode.FEDBATCH)
+    assert "Stirred tank, fed-batch" in drawing(app)
+    assert "\u25cf" not in drawing(app)
+    widget(app.selectbox, "Reactor").set_value("Airlift").run()
+    widget(app.selectbox, "Operating mode").set_value(OperatingMode.CHEMOSTAT).run()
+    assert "Airlift, chemostat" in drawing(app)
+    widget(app.number_input, "Reactor volume").set_value(1000.0).run()
+    assert "\u25cf 1,000 L" in drawing(app)
+
+    app = open_form(OperatingMode.FEDBATCH)
+    widget(app.number_input, "Impeller diameter").set_value(2.0).run()
+    assert not app.exception and drawing(app) is None
+
+
+def test_reactor_view_shows_the_saved_result(tmp_path):
+    app = open_form(OperatingMode.CONTINUOUS_PERFUSION)
+    widget(app.button, "Run simulation").click().run()
+    before = drawing(app)
+    assert "Stirred tank, continuous perfusion" in before
+    app.session_state["run_result"][1].simulation_data.save_pickle(tmp_path / "result.pkl")
+    app.session_state["search_dir"] = str(tmp_path)
+    widget(app.radio, "Source").set_value("pickle").run()
+    assert not app.exception
+    assert drawing(app) == before

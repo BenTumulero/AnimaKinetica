@@ -1428,6 +1428,7 @@ class CellCultureSimulation:
         self.data.perfusion_strategy = (
             str(self.perfusion_strategy) if self.perfusion_strategy is not None else "NA"
         )
+        self.data.gas_controller = self.gas_controller.value
         self.data.parameters = params
         self._current_batch_number = 0
 

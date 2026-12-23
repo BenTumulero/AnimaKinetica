@@ -141,6 +141,7 @@ def select_saved_result() -> DashboardModel:
 
 
 def main() -> None:
+    import views.reactor as pg_reactor
     import views.run as pg_run
     import views.setup as pg_setup
 
@@ -153,6 +154,8 @@ def main() -> None:
                          "pickle": "Saved pickle"}.get)
         model = select_saved_result() if source_kind == "pickle" else None
 
+    # The drawing sits above the tabs, but needs the inputs that they hold.
+    reactor_panel = st.container()
     names = ["Overview", "Single Batch", "Full Cultivation", "Parameters",
              "Optimization"]
     if source_kind == "run":
@@ -166,12 +169,21 @@ def main() -> None:
             choice, setup_tabs = pg_run.select_setup()
             defaults = pg_run.load_defaults(
                 choice.cell_set, choice.reactor, choice.mode.name)
-            changes, rows = pg_setup.render(
+            changes, models, rows = pg_setup.render(
                 defaults, choice.mode, choice.cell_set, choice.gas_controller,
                 choice.feed, choice.perfusion, list(pg_run.CELL_SETS),
                 str(choice.reactor), setup_tabs, summary)
+        parameters, problem = pg_run.build_parameters(choice, changes)
         with st.sidebar:
-            model = pg_run.render_run(choice, changes, len(rows))
+            model = pg_run.render_run(choice, changes, models, len(rows),
+                                      parameters, problem)
+        with reactor_panel:
+            pg_reactor.render_choices(
+                parameters, choice, changes,
+                outdated=pg_run.results_are_outdated(choice, changes, models))
+    else:
+        with reactor_panel:
+            pg_reactor.render_result(model)
 
     if model is None:
         for name, tab in tabs.items():
